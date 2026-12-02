@@ -50,7 +50,7 @@ try {
     # Preflight every input before touching any effect or closing the tray.
     foreach($endpointText in $endpointTexts){
         $fxSubKey='SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Capture\'+$endpointText+'\FxProperties'
-        $effectsKey=Open-EndpointEffectsKey -SubKey $fxSubKey -CreateIfMissing
+        $effectsKey=Open-EndpointEffectsKey -SubKey $fxSubKey
         try{Assert-CompatibleEffectChain $effectsKey;$snapshots+=[pscustomobject]@{Endpoint=$endpointText;Slot=$effectsKey.GetValue($effectSlot);StreamValues=@(Get-StreamSnapshot $effectsKey)}}
         finally{$effectsKey.Dispose();$effectsKey=$null}
     }
