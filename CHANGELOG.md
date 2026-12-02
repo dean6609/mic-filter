@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.1 — 2026-12-02
+
+- Fix setup failing on microphones whose Windows Audio `FxProperties` key is missing. Setup now stops before making changes and explains how to retry; it does not attempt to create a Windows-managed key or change registry permissions.
+
 ## 0.7.0 — 2026-11-15
 
 - **Linux and macOS.** A new terminal app runs the same noise reduction and voice sounds: open it, choose your microphone with the arrow keys and keep the window open. Linux (PipeWire or PulseAudio) creates a virtual "MicFilter-Microphone", makes it the system default and puts the previous default back on exit. macOS (Apple silicon) sends the clean sound to the free BlackHole driver, which you choose as the microphone in your apps. Live level meters show the microphone and the cleaned voice; single keys switch noise reduction, voice sound, silence between words and original sound. Choices are remembered. `micfilter --install` adds a menu entry on Linux without administrator rights. These builds compile and pass the engine tests on every pull request, but have not yet been checked on physical Linux or macOS microphones.

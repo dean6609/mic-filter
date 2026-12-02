@@ -35,8 +35,14 @@ try{
     Set-EndpointEffect -Key $key -Name $streamEffectSlot -Value '{00000000-0000-0000-0000-000000000099}'
     $rejected=$false;try{Restore-EndpointSnapshot $key $null $streamSnapshot}catch{$rejected=$true}
     if(-not $rejected -or $key.GetValue($effectSlot) -ne $ownClsid -or $key.GetValue($streamEffectSlot) -ne '{00000000-0000-0000-0000-000000000099}'){throw 'Modern rollback partially changed an endpoint with a concurrent foreign effect.'}
-    $fresh=Open-EndpointEffectsKey -SubKey ($fixture+'\FxProperties') -Hive ([Microsoft.Win32.RegistryHive]::CurrentUser) -CreateIfMissing
-    try{Set-EndpointEffect -Key $fresh -Name 'effect' -Value 'test';if($fresh.GetValue('effect') -ne 'test'){throw 'Could not create an initially missing effect key.'}}finally{$fresh.Dispose()}
+    $missingPath=$fixture+'\Capture\'+[guid]::NewGuid().ToString('B')+'\FxProperties'
+    $missingParent=$base.CreateSubKey(($missingPath.Substring(0,$missingPath.LastIndexOf('\'))))
+    $missingParent.Dispose()
+    $missingMessage=$null
+    try{$null=Open-EndpointEffectsKey -SubKey $missingPath -Hive ([Microsoft.Win32.RegistryHive]::CurrentUser)}catch{$missingMessage=$_.Exception.Message}
+    if($missingMessage -notmatch 'FxProperties' -or $missingMessage -notmatch 'Reconnect the microphone or restart Windows' -or $missingMessage -notmatch 'Do not change registry permissions'){throw 'A missing FxProperties key did not produce safe, actionable recovery guidance.'}
+    $unexpected=$base.OpenSubKey($missingPath)
+    if($unexpected){$unexpected.Dispose();throw 'The installer created a missing FxProperties key.'}
 }finally{if($key){$key.Dispose()};$base.DeleteSubKeyTree($fixture,$false);$base.Dispose()}
 $manifest=Get-Content -LiteralPath (Join-Path $testRoot 'src\setup.manifest') -Raw
 if($manifest -notmatch ('version="'+[regex]::Escape($micFilterVersion)+'\.0"')){throw 'setup.manifest version differs from installer-registry.ps1.'}

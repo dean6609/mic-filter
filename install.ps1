@@ -116,7 +116,7 @@ try {
     $step='Open microphone configuration'
     if(-not(Test-Path -LiteralPath $endpointPath)){throw 'The selected device no longer exists.'}
     $fxSubKey='SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Capture\'+$endpointText+'\FxProperties'
-    $effectsKey=Open-EndpointEffectsKey -SubKey $fxSubKey -CreateIfMissing:($Action -eq 'Install')
+    $effectsKey=Open-EndpointEffectsKey -SubKey $fxSubKey
     Write-InstallerLog 'Configuration opened with query and set-value permissions.'
     if($Action -eq 'Remove') {
         $step='Restore previous effect'
