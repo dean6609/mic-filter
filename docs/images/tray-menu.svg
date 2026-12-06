@@ -1,43 +1,148 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1120" height="340" viewBox="0 0 1120 340" role="img" aria-labelledby="title description">
   <title id="title">MicFilter tray menu</title>
-  <desc id="description">Right-clicking the MicFilter icon shows the status, Voice sound, Silence between words, Original microphone sound, Microphone activity, Add or update microphones, and Exit and turn off noise reduction. The Voice sound submenu offers Natural, Clear, Broadcast and Deep.</desc>
+  <desc id="description">Right-clicking the MicFilter icon in the Windows system tray shows the status, Voice sound, Silence between words, Original microphone sound, Microphone activity, Add or update microphones, and Exit and turn off noise reduction. The Voice sound submenu offers Natural, Clear, Broadcast and Deep.</desc>
   <defs>
-    <linearGradient id="bg" x2="1" y2="1"><stop stop-color="#0f172a"/><stop offset="1" stop-color="#172c3c"/></linearGradient>
-    <filter id="shadow" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#000" flood-opacity=".35"/></filter>
+    <clipPath id="frameClip">
+      <rect width="1120" height="340" rx="24"/>
+    </clipPath>
+    <clipPath id="iconTile">
+      <rect x="10" y="10" width="236" height="236" rx="51.92"/>
+    </clipPath>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0f172a"/>
+      <stop offset="1" stop-color="#172c3c"/>
+    </linearGradient>
+    <linearGradient id="topSheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity=".035"/>
+      <stop offset=".26" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="outerRim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#99f6e4" stop-opacity=".22"/>
+      <stop offset=".5" stop-color="#5eead4" stop-opacity=".15"/>
+      <stop offset="1" stop-color="#2dd4bf" stop-opacity=".12"/>
+    </linearGradient>
+    <radialGradient id="trayHalo" cx="26%" cy="88%" r="28%">
+      <stop offset="0" stop-color="#5eead4" stop-opacity=".16"/>
+      <stop offset=".6" stop-color="#5eead4" stop-opacity=".04"/>
+      <stop offset="1" stop-color="#5eead4" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="iconGlow" cx="50%" cy="43%" r="43%">
+      <stop offset="0" stop-color="#5eead4" stop-opacity=".25"/>
+      <stop offset=".55" stop-color="#5eead4" stop-opacity=".09"/>
+      <stop offset="1" stop-color="#5eead4" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="iconSheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity=".045"/>
+      <stop offset=".22" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="iconRim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#99f6e4" stop-opacity=".60"/>
+      <stop offset=".5" stop-color="#5eead4" stop-opacity=".42"/>
+      <stop offset="1" stop-color="#2dd4bf" stop-opacity=".30"/>
+    </linearGradient>
+    <linearGradient id="capFill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5eead4" stop-opacity=".19"/>
+      <stop offset="1" stop-color="#5eead4" stop-opacity=".08"/>
+    </linearGradient>
+    <linearGradient id="mark" x1="0" y1="53.38" x2="0" y2="200.58" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#99f6e4"/>
+      <stop offset=".45" stop-color="#5eead4"/>
+      <stop offset="1" stop-color="#2dd4bf"/>
+    </linearGradient>
+    <filter id="shadow" x="-12%" y="-12%" width="124%" height="134%">
+      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#020617" flood-opacity=".48"/>
+    </filter>
   </defs>
-  <rect width="1120" height="340" rx="24" fill="url(#bg)"/>
-  <rect x=".5" y=".5" width="1119" height="339" rx="23.5" fill="none" stroke="#5eead4" stroke-opacity=".14"/>
 
-  <g font-family="Segoe UI, Arial, sans-serif" font-size="14">
-    <!-- Main menu -->
-    <g transform="translate(225 30)">
-      <rect width="300" height="277" rx="10" fill="#1e293b" stroke="#475569" stroke-opacity=".7" filter="url(#shadow)"/>
-      <text x="40" y="28" fill="#94a3b8">Reducing noise now</text>
-      <path d="M12 44.5H288" stroke="#475569"/>
-      <rect x="5" y="49" width="290" height="34" rx="6" fill="#334155"/>
+  <g clip-path="url(#frameClip)">
+    <rect width="1120" height="340" fill="url(#bg)"/>
+    <rect width="1120" height="340" fill="url(#trayHalo)"/>
+    <rect width="1120" height="340" fill="url(#topSheen)"/>
+  </g>
+  <rect x=".75" y=".75" width="1118.5" height="338.5" rx="23.25" fill="none" stroke="url(#outerRim)" stroke-width="1.5"/>
+
+  <!-- Windows system tray anchor pill -->
+  <g transform="translate(216 282)">
+    <rect width="170" height="40" rx="10" fill="#162234" stroke="#5eead4" stroke-opacity=".20" stroke-width="1"/>
+    <!-- Hidden icons chevron -->
+    <path d="M21 22l5-5 5 5" fill="none" stroke="#94a3b8" stroke-opacity=".75" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+    <!-- Active MicFilter tray icon slot -->
+    <rect x="43" y="3.5" width="34" height="33" rx="7" fill="#5eead4" fill-opacity=".11"/>
+    <rect x="54" y="34" width="12" height="2.4" rx="1.2" fill="#5eead4"/>
+    <!-- MicFilter icon (matches assets/micfilter.svg) -->
+    <g transform="translate(47.2 6.5) scale(0.1)">
+      <g clip-path="url(#iconTile)">
+        <rect x="10" y="10" width="236" height="236" fill="url(#bg)"/>
+        <rect x="10" y="10" width="236" height="236" fill="url(#iconGlow)"/>
+        <rect x="10" y="10" width="236" height="236" fill="url(#iconSheen)"/>
+      </g>
+      <rect x="13.97" y="13.97" width="228.06" height="228.06" rx="47.95" fill="none" stroke="url(#iconRim)" stroke-width="12"/>
+      <g stroke="#5eead4" stroke-width="11" stroke-linecap="round" fill="none">
+        <path d="M58 82v48M198 82v48" opacity=".55"/>
+      </g>
+      <rect x="100.14" y="53.38" width="55.72" height="99.88" rx="27.86" fill="url(#capFill)"/>
+      <g stroke="url(#mark)" stroke-width="13" stroke-linecap="round" stroke-linejoin="round" fill="none">
+        <rect x="100.14" y="53.38" width="55.72" height="99.88" rx="27.86"/>
+        <path d="M81.74 119.62v7.36a46.26 46.26 0 0 0 92.52 0v-7.36M128 173.24v27.34M105.92 200.58h44.16"/>
+      </g>
+    </g>
+    <!-- Subtle muted Windows tray indicators (network + speaker) -->
+    <g stroke="#94a3b8" stroke-opacity=".55" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none">
+      <!-- Minimal Wi-Fi arcs -->
+      <path d="M94 17.5a11 11 0 0 1 14 0"/>
+      <path d="M97 21a6.8 6.8 0 0 1 8 0"/>
+      <circle cx="101" cy="24.8" r="1.1" fill="#94a3b8" fill-opacity=".6" stroke="none"/>
+      <!-- Minimal speaker -->
+      <path d="M124 17.5h3l4-3.5v12l-4-3.5h-3z"/>
+      <path d="M134.5 17a4.5 4.5 0 0 1 0 6"/>
+      <!-- Minimal clock bars -->
+      <path d="M148 16.5h12" stroke-opacity=".42" stroke-width="2.2"/>
+      <path d="M146 23.5h14" stroke-opacity=".3" stroke-width="2.2"/>
+    </g>
+  </g>
+
+  <g font-family="Segoe UI, system-ui, -apple-system, Arial, sans-serif" font-size="14">
+    <!-- Main tray menu -->
+    <g transform="translate(216 18)">
+      <rect width="312" height="254" rx="11" fill="#182538" stroke="#5eead4" stroke-opacity=".20" stroke-width="1" filter="url(#shadow)"/>
+      <!-- Status row with live mint dot -->
+      <circle cx="23" cy="21" r="6" fill="#5eead4" fill-opacity=".18"/>
+      <circle cx="23" cy="21" r="3.2" fill="#5eead4"/>
+      <text x="40" y="25.5" fill="#94a3b8" font-size="13.5">Reducing noise now</text>
+      <path d="M12 39.5H300" stroke="#475569" stroke-opacity=".65"/>
+
+      <!-- Active hovered item: Voice sound -->
+      <rect x="6" y="44" width="300" height="31" rx="6" fill="#25364d" stroke="#5eead4" stroke-opacity=".22" stroke-width="1"/>
+      <rect x="9" y="51.5" width="3" height="16" rx="1.5" fill="#5eead4"/>
+
       <g fill="#f1f5f9">
-        <text x="40" y="71">Voice sound</text>
-        <text x="40" y="105">Silence between words</text>
-        <text x="40" y="139">Original microphone sound</text>
-        <text x="40" y="182">Microphone activity</text>
-        <text x="40" y="216">Add or update microphones...</text>
-        <text x="40" y="259">Exit and turn off noise reduction</text>
+        <text x="40" y="64.5" font-weight="600" fill="#f8fafc">Voice sound</text>
+        <text x="40" y="95.5">Silence between words</text>
+        <text x="40" y="126.5">Original microphone sound</text>
+        <text x="40" y="165.5">Microphone activity</text>
+        <text x="40" y="196.5">Add or update microphones...</text>
+        <text x="40" y="235.5">Exit and turn off noise reduction</text>
       </g>
-      <g fill="none" stroke="#cbd5e1" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M274 61l4 5-4 5M274 95l4 5-4 5M274 129l4 5-4 5M274 172l4 5-4 5"/>
+
+      <!-- Submenu chevrons -->
+      <g fill="none" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M286 55l4 4.5-4 4.5" stroke="#5eead4"/>
+        <path d="M286 86l4 4.5-4 4.5M286 117l4 4.5-4 4.5M286 156l4 4.5-4 4.5" stroke="#94a3b8"/>
       </g>
-      <path d="M12 155.5H288M12 232.5H288" stroke="#475569"/>
+      <path d="M12 141.5H300M12 211.5H300" stroke="#475569" stroke-opacity=".65"/>
     </g>
 
     <!-- Voice sound submenu -->
-    <g transform="translate(531 73)">
-      <rect width="340" height="148" rx="10" fill="#1e293b" stroke="#475569" stroke-opacity=".7" filter="url(#shadow)"/>
-      <path d="M15 27l4 4 8-9" fill="none" stroke="#5eead4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <g transform="translate(536 55)">
+      <rect width="368" height="142" rx="11" fill="#182538" stroke="#5eead4" stroke-opacity=".20" stroke-width="1" filter="url(#shadow)"/>
+      <!-- Selected item subtle highlight -->
+      <rect x="6" y="7" width="356" height="31" rx="6" fill="#5eead4" fill-opacity=".09"/>
+      <path d="M16 22.5l4 4 8-8.5" fill="none" stroke="#5eead4" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
       <g fill="#f1f5f9">
-        <text x="40" y="29">Natural (as captured)</text>
-        <text x="40" y="63">Clear (gentle clarity)</text>
-        <text x="40" y="97">Broadcast (even volume)</text>
-        <text x="40" y="131">Deep (body and clarity for lower voices)</text>
+        <text x="40" y="27.5" font-weight="600" fill="#f8fafc">Natural (as captured)</text>
+        <text x="40" y="59.5">Clear (gentle clarity)</text>
+        <text x="40" y="91.5">Broadcast (even volume)</text>
+        <text x="40" y="123.5">Deep (body and clarity for lower voices)</text>
       </g>
     </g>
   </g>
