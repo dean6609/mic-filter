@@ -49,9 +49,9 @@ Only a C/C++ compiler is needed (`cc`/`c++`, or set `CC`/`CXX`); there is nothin
 | `src/cli_terminal.h`, `src/cli_config.h` | Colors, keys, meters and the framed title; remembered choices. |
 | `src/audio_backend.h`, `src/audio_backend.c` | The single place that configures and compiles miniaudio. |
 | `build.ps1`, `package.ps1` | Compile Windows binaries and embed their payload into the installer. |
-| `build.sh`, `packaging/` | Compile, test and package the Linux/macOS terminal app. |
+| `build.sh`, `packaging/` | Compile, test and package the Linux/macOS terminal app (`packaging/build-appimage.sh` builds the Linux AppImage). |
 | `tests/` | Isolated DSP, resampling, COM, registry and package checks. `dsp_tests.cpp` is portable and runs on all three systems; `tests.cpp` adds the Windows effect checks. |
-| `assets/micfilter.ico`, `scripts/generate-icon.py` | Embedded multi-size icon and deterministic generator (Python standard library). |
+| `assets/micfilter.*`, `scripts/generate-icon.py` | Embedded multi-size Windows icon (`.ico`), Linux AppImage icons (`.png`, `.svg`) and deterministic generator (Python standard library). |
 
 Read [architecture](docs/architecture.md) before changing the audio path and [validation](docs/validation.md) before claiming device compatibility.
 
@@ -71,4 +71,4 @@ Work on a branch from current `main`, run the isolated build and package checks,
 - Tests must use private state, never the installed microphone's shared controls.
 - Update the installer, payload list and tests together when changing runtime filenames.
 
-For releases, run the build and package checks, verify installation on a real capture endpoint when available (and state clearly in the release notes if physical checks are pending), and keep the exact source revision tagged. Publishing the release builds, tests and attaches `MicFilter-Setup.exe`, `MicFilter-Linux-x86_64.tar.gz` and `MicFilter-macOS-arm64.zip`. No separate checksum asset is needed in the download list.
+For releases, run the build and package checks, verify installation on a real capture endpoint when available (and state clearly in the release notes if physical checks are pending), and keep the exact source revision tagged. Publishing the release builds, tests and attaches `MicFilter-Setup.exe`, `MicFilter-Linux-x86_64.AppImage` and `MicFilter-macOS-arm64.zip`. No separate checksum asset is needed in the download list.
