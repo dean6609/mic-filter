@@ -1,10 +1,15 @@
 MicFilter for Linux (x86_64, PipeWire or PulseAudio)
 
 START
-Double-click "micfilter" (if your file manager asks, choose Run), or run it
-from a terminal:
+Open MicFilter-Linux-x86_64.AppImage with an AppImage manager (such as CachyOS
+Package Installer or Gear Lever), or run it from a terminal:
 
-    ./micfilter
+    chmod +x MicFilter-Linux-x86_64.AppImage
+    ./MicFilter-Linux-x86_64.AppImage
+
+If you built MicFilter locally with ./build.sh, run ./micfilter instead (and
+optionally add a menu entry with ./micfilter --install, removable with
+micfilter --uninstall).
 
   1. Choose your microphone with the arrow keys and press Enter.
   2. MicFilter creates a virtual microphone called "MicFilter-Microphone" and
@@ -14,10 +19,6 @@ from a terminal:
      microphone is removed and your previous default microphone comes back.
      If the window was force-closed instead, open MicFilter again: it removes
      the leftover virtual microphone and brings your previous default back.
-
-ADD IT TO YOUR APPLICATIONS MENU (optional, no administrator rights)
-
-    ./micfilter --install        remove later with: micfilter --uninstall
 
 KEYS
 space  noise reduction on/off      v  voice sound (Natural, Clear, Broadcast, Deep)

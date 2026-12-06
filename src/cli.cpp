@@ -142,16 +142,23 @@ Outcome session(Engine& engine,Config& config,const Microphone& microphone,const
     }
 }
 
+// The file a terminal should start. Inside an AppImage this process runs from a temporary
+// mount that disappears when it exits, so the .AppImage itself ($APPIMAGE) is started instead.
+std::string launchTarget(const char* appImage,const std::string& exePath){
+    if(!appImage||!*appImage)return exePath;
+    for(const char* c=appImage;*c;++c)if(std::iscntrl(static_cast<unsigned char>(*c)))return exePath;
+    return appImage;
+}
 // Opened by double-click there is no terminal to draw in; open one and run inside it.
 #if !defined(__APPLE__)
 std::string selfPath(){char path[4096]{};const auto length=readlink("/proc/self/exe",path,sizeof(path)-1);return length>0?std::string(path,static_cast<size_t>(length)):std::string();}
 void reopenInTerminal(){
     if(isatty(STDIN_FILENO)||isatty(STDOUT_FILENO)||std::getenv("MICFILTER_IN_TERMINAL"))return;
     if(!std::getenv("DISPLAY")&&!std::getenv("WAYLAND_DISPLAY"))return;
-    const auto self=selfPath();if(self.empty())return;
+    const auto self=launchTarget(std::getenv("APPIMAGE"),selfPath());if(self.empty())return;
     setenv("MICFILTER_IN_TERMINAL","1",1);
     const char* launchers[][3]={{"x-terminal-emulator","-e",nullptr},{"gnome-terminal","--",nullptr},{"ptyxis","--",nullptr},{"kgx","-e",nullptr},{"konsole","-e",nullptr},
-        {"xfce4-terminal","-x",nullptr},{"kitty",nullptr,nullptr},{"alacritty","-e",nullptr},{"foot",nullptr,nullptr},{"xterm","-e",nullptr}};
+        {"xfce4-terminal","-x",nullptr},{"kitty",nullptr,nullptr},{"alacritty","-e",nullptr},{"ghostty","-e",nullptr},{"foot",nullptr,nullptr},{"xterm","-e",nullptr}};
     for(const auto& launcher:launchers){
         const char* arguments[4]{launcher[0],launcher[1]?launcher[1]:self.c_str(),launcher[1]?self.c_str():nullptr,nullptr};
         execvp(launcher[0],const_cast<char* const*>(arguments)); // returns only when this terminal is missing
@@ -221,6 +228,12 @@ bool desktopExecWorks(){
         &&desktopExec("/x\"y$z`w\\v%")=="\"/x\\\\\"y\\\\$z\\\\`w\\\\\\\\v%%\""
         &&desktopExec("/bad\npath").empty();
 }
+bool launchTargetWorks(){
+    return launchTarget(nullptr,"/usr/bin/micfilter")=="/usr/bin/micfilter"
+        &&launchTarget("","/usr/bin/micfilter")=="/usr/bin/micfilter"
+        &&launchTarget("/home/a b/MicFilter.AppImage","/tmp/.mount_x/usr/bin/micfilter")=="/home/a b/MicFilter.AppImage"
+        &&launchTarget("/bad\npath","/usr/bin/micfilter")=="/usr/bin/micfilter";
+}
 // Engine and storage checks that need no sound card; used by automated builds.
 int selfTest(){
     const auto directory=std::filesystem::temp_directory_path()/("micfilter-self-test-"+std::to_string(getpid()));
@@ -229,7 +242,7 @@ int selfTest(){
     passed=passed&&loaded.microphone==saved.microphone&&loaded.voice==3&&loaded.silencePermille==600&&loaded.wetPermille==850;
     {std::ofstream bad(directory/"config",std::ios::trunc);bad<<"voice=99\nsilence=7\noriginal=x\nnonsense\n";}
     const auto safe=loadConfig(directory);passed=passed&&safe.voice==0&&safe.silencePermille==0&&safe.wetPermille==1000;
-    passed=passed&&configStorageWorks(directory)&&desktopExecWorks();
+    passed=passed&&configStorageWorks(directory)&&desktopExecWorks()&&launchTargetWorks();
     std::error_code error;std::filesystem::remove_all(directory,error);
     auto processor=std::make_unique<micfilter::RateProcessor>();passed=passed&&processor->initialize(1,48000);
     std::array<float,480> in{},out{};for(unsigned i=0;i<480;++i)in[i]=0.1f*std::sin(0.02f*static_cast<float>(i));
@@ -242,7 +255,7 @@ int selfTest(){
         ma_pcm_rb_uninit(&ring);
     }
     passed=passed&&decibels(1.0f)==0.0f&&decibels(0.0f)<-100.0f;
-    std::printf(passed?"PASS terminal app: saved choices, safe settings writes, remembered default microphone, damaged settings file, menu shortcut quoting, mono engine, audio ring; no microphone opened.\n":"FAIL terminal app self-test.\n");
+    std::printf(passed?"PASS terminal app: saved choices, safe settings writes, remembered default microphone, damaged settings file, menu shortcut quoting, terminal relaunch target, mono engine, audio ring; no microphone opened.\n":"FAIL terminal app self-test.\n");
     return passed?0:1;
 }
 void waitBeforeClosing(){
