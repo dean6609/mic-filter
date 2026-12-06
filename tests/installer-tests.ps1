@@ -43,7 +43,7 @@ try{
     foreach($compositeSlot in @(13,14,15)){
         $slotName='{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},'+$compositeSlot
         $values=if($compositeSlot -eq 15){[string[]]@('{889C03C8-ABAD-4004-BF0A-BC7BB825E166}','{00000000-0000-0000-0000-000000000099}')}else{[string[]]@('{00000000-0000-0000-0000-000000000099}')}
-        $key.SetValue($slotName,$values,[Microsoft.Win32.RegistryValueKind]::MultiString)
+        $key.SetValue($slotName,[string[]]@($values),[Microsoft.Win32.RegistryValueKind]::MultiString)
         $rejected=$false;try{Assert-CompatibleEffectChain $key}catch{$rejected=$true}
         $key.DeleteValue($slotName,$false)
         if(-not $rejected){throw ('CompositeFX conflict on slot '+$compositeSlot+' was not rejected.')}
