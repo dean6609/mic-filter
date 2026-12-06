@@ -23,7 +23,7 @@ Only a C/C++ compiler is needed (`cc`/`c++`, or set `CC`/`CXX`); there is nothin
 
 ## Automated checks on pull requests
 
-`.github/workflows/ci.yml` builds and tests one job per system (Windows, Linux, macOS). Keep it short: documentation-only changes skip it, a new push cancels the run in progress, every job has a time limit and the Windows compiler is cached. Add a job or a matrix entry only when it checks something the three existing ones cannot. `release.yml` attaches the Linux and macOS archives when a release is published.
+`.github/workflows/ci.yml` builds and tests one job per system (Windows, Linux, macOS). Keep it short: documentation-only changes skip it, a new push cancels the run in progress, every job has a time limit and the Windows compiler is cached. Add a job or a matrix entry only when it checks something the three existing ones cannot. `release.yml` builds, tests and attaches the Windows, Linux and macOS downloads when a release is published (or triggered manually for a tag).
 
 ## Source map
 
@@ -71,4 +71,4 @@ Work on a branch from current `main`, run the isolated build and package checks,
 - Tests must use private state, never the installed microphone's shared controls.
 - Update the installer, payload list and tests together when changing runtime filenames.
 
-For releases, run the build and package checks, verify installation on a real capture endpoint, and upload only `MicFilter-Setup.exe`; publishing the release adds the Linux and macOS archives. Keep the exact source revision tagged. Check the downloaded binary internally; no separate checksum asset is needed in the download list.
+For releases, run the build and package checks, verify installation on a real capture endpoint when available (and state clearly in the release notes if physical checks are pending), and keep the exact source revision tagged. Publishing the release builds, tests and attaches `MicFilter-Setup.exe`, `MicFilter-Linux-x86_64.tar.gz` and `MicFilter-macOS-arm64.zip`. No separate checksum asset is needed in the download list.
