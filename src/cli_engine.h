@@ -34,6 +34,7 @@ class Engine {
         while(frames){
             const ma_uint32 count=frames<self.scratch_.size()?frames:static_cast<ma_uint32>(self.scratch_.size());
             self.processor_.process(source,self.scratch_.data(),count,false,settings);
+            if(!self.processor_.healthy())self.healthy.store(false,std::memory_order_relaxed);
             float in=0,out=0;
             for(ma_uint32 i=0;i<count;++i){in=std::fmax(in,std::fabs(source[i]));out=std::fmax(out,std::fabs(self.scratch_[i]));}
             raise(self.inputPeak,in);raise(self.outputPeak,out);
@@ -89,13 +90,15 @@ public:
     std::atomic<float> inputPeak{0},outputPeak{0};
     std::atomic<std::uint64_t> capturedFrames{0};
     std::atomic<bool> lost{false};
+    // False once the engine fell back to passing the original sound through after an error.
+    std::atomic<bool> healthy{true};
 
     Engine()=default;
     ~Engine(){stop();}
     Engine(const Engine&)=delete;
     Engine& operator=(const Engine&)=delete;
     bool start(ma_context& context,const ma_device_id& microphone,const ma_device_id& output,std::string& error){
-        stop();stopping_=false;lost=false;primed_=false;capturedFrames=0;inputPeak=0;outputPeak=0;
+        stop();stopping_=false;lost=false;healthy=true;primed_=false;capturedFrames=0;inputPeak=0;outputPeak=0;
         if(!processor_.initialize(1,kRate)){error="The noise reduction engine could not start.";return false;}
         if(ma_pcm_rb_init(ma_format_f32,1,kRing,nullptr,nullptr,&ring_)!=MA_SUCCESS){error="Not enough memory for the audio buffer.";return false;}
         ringOpen_=true;

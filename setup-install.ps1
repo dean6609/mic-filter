@@ -16,6 +16,7 @@ $effectsKey=$null;$changed=$false;$complete=$false;$exitCode=1;$previousVersionL
 $oldControls=$null;$oldDll=$null;$oldConfig=$null;$oldBackup=$null;$rollbackComplete=$true
 $logPath=$null;$createdShortcuts=@()
 $oldStartup=$null;$startupChanged=$false
+$uninstallExisted=Test-Path -LiteralPath $uninstallKeyPath;$uninstallWritten=$false
 # Console output is for people: short steps and a plain summary. Technical detail goes to the log only.
 function Write-Log([string]$Message){if($logPath){[IO.File]::AppendAllText($logPath,[DateTime]::Now.ToString('o')+' '+$Message+[Environment]::NewLine,[Text.UTF8Encoding]::new($false))}}
 function Write-Busy([string]$Text,[int]$Tick=0){Write-Host ("`r  "+@('|','/','-','\')[$Tick%4]+'   '+$Text) -NoNewline -ForegroundColor DarkGray}
@@ -41,7 +42,7 @@ function Run-Native([string]$Executable,[string]$Arguments,[string]$Name){
     if($errorText){Write-Log $errorText};if($text){Write-Log $text}
     return [pscustomobject]@{Code=$code;Text=$text}
 }
-function Refresh-SelectedDevice {Restart-CaptureDevice -EndpointText $endpointText -Log {param($Message) Write-Log $Message}}
+function Refresh-SelectedDevice([string]$TargetEndpoint) {Restart-CaptureDevice -EndpointText $TargetEndpoint -Log {param($Message) Write-Log $Message}}
 try {
     $administrator=([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
     if(-not $administrator -or -not [Environment]::Is64BitProcess){throw 'Administrator permission and Windows x64 are required.'}
@@ -87,7 +88,7 @@ try {
     foreach($endpointText in $endpointTexts){
     $telemetryPath=Join-Path $dataDir ('endpoints\'+$endpointText+'.bin')
     Write-Step 'Applying the filter to a microphone'
-    $refreshed=Refresh-SelectedDevice
+    $refreshed=Refresh-SelectedDevice $endpointText
     if($refreshed){Write-Step 'Microphone restarted'}else{Write-Step 'Microphone not restarted automatically' 'warn'}
     $before=Read-State $telemetryPath
     for($attempt=0;$attempt -lt 12;$attempt++){
@@ -113,6 +114,7 @@ try {
     }
     Copy-Item -LiteralPath (Join-Path $source 'GETTING_STARTED.txt') -Destination (Join-Path $programDir 'GETTING_STARTED.txt') -Force
     # Settings > Apps lists MicFilter and runs its uninstaller from here.
+    $uninstallWritten=$true
     New-Item -Path $uninstallKeyPath -Force | Out-Null
     $exe=Join-Path $programDir 'MicFilter.exe'
     $sizeKb=[int]((Get-ChildItem -LiteralPath $programDir -File | Measure-Object -Property Length -Sum).Sum/1KB)
@@ -181,12 +183,13 @@ try {
             if($oldBackup){[IO.File]::WriteAllBytes($backupPath,$oldBackup)}elseif(Test-Path -LiteralPath $backupPath){Remove-Item -LiteralPath $backupPath -Force}
             if($oldOptions){$stream=[IO.File]::Open($optionsPath,[IO.FileMode]::Open,[IO.FileAccess]::Write,[IO.FileShare]::ReadWrite);try{$stream.Write($oldOptions,0,$oldOptions.Length)}finally{$stream.Dispose()}}
             foreach($shortcutPath in $createdShortcuts){if(Test-Path -LiteralPath $shortcutPath){Remove-Item -LiteralPath $shortcutPath -Force}}
-            foreach($endpointText in $endpointTexts){$null=Refresh-SelectedDevice};Write-Note 'Your microphones were restored to their previous settings.'
+            foreach($endpointText in $endpointTexts){$null=Refresh-SelectedDevice $endpointText};Write-Note 'Your microphones were restored to their previous settings.'
         }catch{$rollbackComplete=$false;$failureMessage+=[Environment]::NewLine+'Some changes could not be restored. Reconnect your microphones or uninstall MicFilter from Windows Settings > Apps to restore them.';Write-Note $failureMessage 'Yellow';Write-Log $_.Exception.Message}
     }
     if($SummaryPath){[IO.File]::WriteAllText($SummaryPath,$failureMessage+[Environment]::NewLine+[Environment]::NewLine+'Setup stopped. Details: '+$logPath,[Text.UTF8Encoding]::new($false))}
     if($logPath){Write-Note ('Details: '+$logPath) 'DarkGray'}
 }finally{
+    if(-not $complete -and $uninstallWritten -and -not $uninstallExisted -and (Test-Path -LiteralPath $uninstallKeyPath)){Remove-Item -LiteralPath $uninstallKeyPath -Recurse -Force -ErrorAction SilentlyContinue}
     if(-not $complete -and $startupChanged){
         if($oldStartup){New-ItemProperty -LiteralPath $machineRunKeyPath -Name 'MicFilter' -Value $oldStartup -PropertyType String -Force | Out-Null}
         else{Remove-ItemProperty -LiteralPath $machineRunKeyPath -Name 'MicFilter' -ErrorAction SilentlyContinue}

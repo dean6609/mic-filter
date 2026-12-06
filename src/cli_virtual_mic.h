@@ -1,7 +1,9 @@
 #pragma once
 #include "audio_backend.h"
+#include "cli_config.h"
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
 #include <cstdio>
 #include <cstring>
 #include <sstream>
@@ -49,8 +51,13 @@ inline constexpr char kSourceName[]="micfilter_mic";
 inline std::string commandOutput(const std::string& command,bool* succeeded=nullptr){
     std::string output;if(succeeded)*succeeded=false;
     FILE* pipe=popen((command+" 2>/dev/null").c_str(),"r");if(!pipe)return output;
-    char chunk[512];size_t count=0;
-    while((count=std::fread(chunk,1,sizeof(chunk),pipe))>0)output.append(chunk,count);
+    char chunk[512];
+    for(;;){ // Ctrl+C interrupts reads (no automatic restart); finish reading regardless
+        const size_t count=std::fread(chunk,1,sizeof(chunk),pipe);output.append(chunk,count);
+        if(count==sizeof(chunk))continue;
+        if(std::ferror(pipe)&&errno==EINTR){std::clearerr(pipe);continue;}
+        break;
+    }
     const int status=pclose(pipe);if(succeeded)*succeeded=status==0;
     while(!output.empty()&&std::isspace(static_cast<unsigned char>(output.back())))output.pop_back();
     return output;
@@ -60,7 +67,14 @@ inline bool moduleNumber(const std::string& text){return !text.empty()&&text.siz
 inline bool plainName(const std::string& text){
     return !text.empty()&&text.size()<200&&std::all_of(text.begin(),text.end(),[](unsigned char c){return std::isalnum(c)||std::strchr("._-:+@",c);});
 }
-// A previous run that was killed can leave its devices behind; remove exactly those.
+// The saved default microphone to put back at startup: only when a previous run was cut off
+// (its devices remain, or its microphone is still the default) and the name is safe to pass on.
+inline std::string sourceToRestore(const std::string& saved,bool leftovers,const std::string& currentDefault){
+    if(!leftovers&&currentDefault!=kSourceName)return {};
+    return plainName(saved)&&saved!=kSourceName?saved:std::string();
+}
+// A previous run that was killed can leave its devices behind; remove exactly those and give
+// back the default microphone it replaced. Restoring first avoids a moment on a random input.
 inline void removeLeftovers(){
     std::istringstream lines(commandOutput("pactl list short modules"));std::string line;std::vector<std::string> sources,sinks;
     while(std::getline(lines,line)){
@@ -68,8 +82,12 @@ inline void removeLeftovers(){
         if(line.find(std::string("source_name=")+kSourceName)!=std::string::npos)sources.push_back(id);
         else if(line.find(std::string("sink_name=")+kSinkName)!=std::string::npos)sinks.push_back(id);
     }
+    const auto saved=loadConfig().previousDefaultSource;
+    const auto restore=sourceToRestore(saved,!sources.empty()||!sinks.empty(),commandOutput("pactl get-default-source"));
+    if(!restore.empty())commandOutput("pactl set-default-source "+restore);
     for(const auto& id:sources)commandOutput("pactl unload-module "+id);
     for(const auto& id:sinks)commandOutput("pactl unload-module "+id);
+    if(!saved.empty())rememberPreviousSource({});
 }
 inline bool ownOrLoopback(const ma_device_info& device){
     const std::string id=device.id.pulse;
@@ -101,6 +119,8 @@ inline VirtualMic openVirtualMic(ma_context&){
         mic.error="The sound server could not create the MicFilter microphone. Restart your session and try again.";return mic;
     }
     mic.modules.push_back(source);
+    // Saved before the switch, so a force-closed window can still be undone on the next start.
+    if(!mic.previousDefault.empty())rememberPreviousSource(mic.previousDefault);
     commandOutput(std::string("pactl set-default-source ")+kSourceName,&mic.madeDefault);
     std::snprintf(mic.playback.pulse,sizeof(mic.playback.pulse),"%s",kSinkName);
     mic.appName="MicFilter-Microphone";mic.ready=true;
@@ -110,6 +130,7 @@ inline VirtualMic openVirtualMic(ma_context&){
 inline void closeVirtualMic(VirtualMic& mic){
     if(!mic.previousDefault.empty())commandOutput("pactl set-default-source "+mic.previousDefault);
     for(auto id=mic.modules.rbegin();id!=mic.modules.rend();++id)commandOutput("pactl unload-module "+*id);
+    if(!mic.previousDefault.empty())rememberPreviousSource({});
     mic.modules.clear();mic.ready=false;
 }
 #endif

@@ -42,7 +42,8 @@ public:
     RawTerminal& operator=(const RawTerminal&)=delete;
     bool active()const{return active_;}
 };
-// Waits up to `milliseconds` for one key. Arrow keys arrive as ESC [ A/B.
+// Waits up to `milliseconds` for one key. Arrow keys arrive as ESC [ A/B. A lone ESC, or an
+// arrow key split across reads (slow links, SSH), is ignored rather than taken as quit.
 inline Key readKey(int milliseconds){
     pollfd waiting{STDIN_FILENO,POLLIN,0};
     if(poll(&waiting,1,milliseconds)<=0)return Key::None;
@@ -52,7 +53,7 @@ inline Key readKey(int milliseconds){
     switch(bytes[0]){
     case '\r':case '\n':return Key::Enter;
     case ' ':return Key::Space;
-    case 'q':case 'Q':case 3:case 0x1b:return Key::Quit;
+    case 'q':case 'Q':case 3:return Key::Quit;
     case 'k':case 'K':return Key::Up;
     case 'j':case 'J':return Key::Down;
     case 'v':case 'V':return Key::Voice;

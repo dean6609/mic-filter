@@ -55,21 +55,26 @@ void banner(const std::wstring& title,const std::wstring& tagline){
 }
 struct Payload {WORD id;const wchar_t* name;};
 constexpr Payload payloads[]={{101,L"MicFilter.exe"},{102,L"MicFilterAPO.dll"},{103,L"install.ps1"},{104,L"installer-registry.ps1"},{105,L"LICENSE"},{106,L"RNNOISE-LICENSE.txt"},{107,L"SPEEX-LICENSE.txt"},{108,L"setup-install.ps1"},{109,L"GETTING_STARTED.txt"}};
-struct Device {std::wstring id,name,guid,status;bool available=true,installed=false;};
+enum class UnavailReason { None, Conflict, MissingEffects, AccessError };
+struct Device {std::wstring id,name,guid,status;bool available=true,installed=false;UnavailReason reason=UnavailReason::None;};
+bool isOwnClsid(const wchar_t* text){
+    return text&&(_wcsicmp(text,micfilter::kClsidText)==0||
+        _wcsicmp(text,L"{54F530A1-D045-4C70-8999-11CF13E0DDAF}")==0||
+        _wcsicmp(text,L"{6C78EB4F-8AE4-4461-BE4A-989C7C14C7B2}")==0);
+}
 void availability(Device& device){
     const auto path=L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\Capture\\"+device.guid+L"\\FxProperties";
     HKEY key=nullptr;const auto opened=RegOpenKeyExW(HKEY_LOCAL_MACHINE,path.c_str(),0,KEY_QUERY_VALUE|KEY_WOW64_64KEY,&key);
     device.status=L"Ready to install";
-    if(opened==ERROR_FILE_NOT_FOUND)return;
-    if(opened!=ERROR_SUCCESS){device.available=false;device.status=L"Windows could not check this input";return;}
+    if(opened==ERROR_FILE_NOT_FOUND){device.available=false;device.reason=UnavailReason::MissingEffects;device.status=L"Windows does not allow audio effects on this input";return;}
+    if(opened!=ERROR_SUCCESS){device.available=false;device.reason=UnavailReason::AccessError;device.status=L"Windows could not check this input";return;}
     auto hasValue=[&](const std::wstring& name){DWORD bytes=0;return RegQueryValueExW(key,name.c_str(),nullptr,nullptr,nullptr,&bytes)==ERROR_SUCCESS&&bytes>2;};
     wchar_t value[128]{};DWORD bytes=sizeof(value);
     const auto slot=L"{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},2";
     if(hasValue(slot)){
         const auto read=RegGetValueW(key,nullptr,slot,RRF_RT_REG_SZ,nullptr,value,&bytes);
-        const bool ours=read==ERROR_SUCCESS&&(_wcsicmp(value,micfilter::kClsidText)==0||_wcsicmp(value,L"{54F530A1-D045-4C70-8999-11CF13E0DDAF}")==0||_wcsicmp(value,L"{6C78EB4F-8AE4-4461-BE4A-989C7C14C7B2}")==0);
-        if(ours){device.installed=true;device.status=L"Already installed - safe to update";}
-        else{device.available=false;device.status=L"Another audio app manages this input";}
+        if(read==ERROR_SUCCESS&&isOwnClsid(value)){device.installed=true;device.status=L"Already installed - safe to update";}
+        else{device.available=false;device.reason=UnavailReason::Conflict;device.status=L"Another audio app manages this input";}
     }
     for(int slotIndex:{1,5,6,7}){
         const auto name=L"{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},"+std::to_wstring(slotIndex);
@@ -78,9 +83,37 @@ void availability(Device& device){
         // Microsoft's discovery-only proxy reports hardware effects; it does not filter samples.
         const auto read=RegGetValueW(key,nullptr,name.c_str(),RRF_RT_REG_SZ,nullptr,effect,&effectBytes);
         const bool discoveryOnly=slotIndex==7&&read==ERROR_SUCCESS&&_wcsicmp(effect,L"{889C03C8-ABAD-4004-BF0A-BC7BB825E166}")==0;
-        const bool ownedStream=slotIndex==5&&read==ERROR_SUCCESS&&_wcsicmp(effect,micfilter::kClsidText)==0;
-        if(ownedStream){device.installed=true;device.status=L"Already installed - safe to update";}
-        else if(!discoveryOnly){device.available=false;device.status=L"Uses manufacturer audio enhancements";}
+        const bool ownedStream=slotIndex==5&&read==ERROR_SUCCESS&&isOwnClsid(effect);
+        if(ownedStream){device.installed=true;if(device.available)device.status=L"Already installed - safe to update";}
+        else if(!discoveryOnly){device.available=false;device.reason=UnavailReason::Conflict;device.status=L"Uses manufacturer audio enhancements";}
+    }
+    for(int slotIndex:{13,14,15}){
+        const auto name=L"{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},"+std::to_wstring(slotIndex);
+        DWORD type=0,cb=0;
+        const auto probe=RegGetValueW(key,nullptr,name.c_str(),RRF_RT_REG_MULTI_SZ|RRF_RT_REG_SZ,&type,nullptr,&cb);
+        if(probe==ERROR_FILE_NOT_FOUND)continue;
+        if(probe!=ERROR_SUCCESS){
+            if(hasValue(name)){device.available=false;device.reason=UnavailReason::Conflict;device.status=L"Uses manufacturer audio enhancements";}
+            continue;
+        }
+        if(cb<=sizeof(wchar_t))continue;
+        std::vector<wchar_t> buffer(cb/sizeof(wchar_t)+2,L'\0');
+        DWORD readBytes=cb;
+        if(RegGetValueW(key,nullptr,name.c_str(),RRF_RT_REG_MULTI_SZ|RRF_RT_REG_SZ,&type,buffer.data(),&readBytes)!=ERROR_SUCCESS){
+            device.available=false;device.reason=UnavailReason::Conflict;device.status=L"Uses manufacturer audio enhancements";
+            continue;
+        }
+        const size_t chars=std::min<size_t>(readBytes/sizeof(wchar_t),buffer.size()-2);
+        buffer[chars]=L'\0';buffer[chars+1]=L'\0';
+        for(size_t offset=0;offset<chars;){
+            const wchar_t* entry=buffer.data()+offset;
+            const size_t len=wcslen(entry);
+            if(len==0){++offset;continue;}
+            const bool discoveryOnly=slotIndex==15&&_wcsicmp(entry,L"{889C03C8-ABAD-4004-BF0A-BC7BB825E166}")==0;
+            const bool ownedStream=slotIndex==13&&isOwnClsid(entry);
+            if(!discoveryOnly&&!ownedStream){device.available=false;device.reason=UnavailReason::Conflict;device.status=L"Uses manufacturer audio enhancements";}
+            offset+=len+1;
+        }
     }
     // A driver association alone is not proof of a conflicting processing APO.
     // Leave it intact and verify actual capture/our own processing after installation.
@@ -93,7 +126,16 @@ std::vector<Device> microphones(){
     if(SUCCEEDED(enumerator->EnumAudioEndpoints(eCapture,DEVICE_STATE_ACTIVE,&collection))){
         UINT count=0;collection->GetCount(&count);
         for(UINT i=0;i<count;++i){IMMDevice* device=nullptr;IPropertyStore* store=nullptr;LPWSTR id=nullptr;
-            if(SUCCEEDED(collection->Item(i,&device))){if(SUCCEEDED(device->GetId(&id))&&SUCCEEDED(device->OpenPropertyStore(STGM_READ,&store)))devices.push_back({id,property(store,PKEY_Device_FriendlyName),property(store,PKEY_AudioEndpoint_GUID),L""});if(store)store->Release();if(id)CoTaskMemFree(id);device->Release();}
+            if(SUCCEEDED(collection->Item(i,&device))){
+                if(SUCCEEDED(device->GetId(&id))&&SUCCEEDED(device->OpenPropertyStore(STGM_READ,&store))){
+                    const auto rawGuid=property(store,PKEY_AudioEndpoint_GUID);
+                    constexpr GUID kEmptyGuid{};
+                    GUID parsed{};wchar_t normalized[40]{};
+                    if(!rawGuid.empty()&&SUCCEEDED(CLSIDFromString(rawGuid.c_str(),&parsed))&&parsed!=kEmptyGuid&&StringFromGUID2(parsed,normalized,40))
+                        devices.push_back({id,property(store,PKEY_Device_FriendlyName),normalized,L""});
+                }
+                if(store)store->Release();if(id)CoTaskMemFree(id);device->Release();
+            }
         }collection->Release();
     }enumerator->Release();return devices;
 }
@@ -162,10 +204,16 @@ std::vector<size_t> chooseMicrophones(const std::vector<Device>& devices){
             const auto& device=devices[i];
             colored(!device.available?kGray:selection.checked(i)?kGreen:kWhite,
                 std::wstring(L"    ")+(!device.available?L"[-] ":selection.checked(i)?L"[x] ":L"[ ] ")+std::to_wstring(i+1)+L". "+device.name+L"\n");
-            if(!device.available)colored(kYellow,L"        "+device.status+L". Its effects will be kept.\n");
+            if(!device.available)colored(kYellow,L"        "+device.status+(device.reason==UnavailReason::Conflict?L". Its effects will be kept.\n":L".\n"));
             else if(device.installed)detail(L"        Already installed - safe to update.\n");
         }
-        if(!ready)throw std::runtime_error("These microphones use other audio effects. Connect another microphone, or remove the other app's effect from an input and run setup again.");
+        if(!ready){
+            const bool anyConflict=std::any_of(devices.begin(),devices.end(),[](const auto& d){return !d.available&&d.reason==UnavailReason::Conflict;});
+            const bool allMissing=std::all_of(devices.begin(),devices.end(),[](const auto& d){return !d.available&&d.reason==UnavailReason::MissingEffects;});
+            if(anyConflict)throw std::runtime_error("These microphones use other audio effects. Connect another microphone, or remove the other app's effect from an input and run setup again.");
+            if(allMissing)throw std::runtime_error("Windows has not created an effects store (FxProperties) for your microphone. Reconnect the microphone or restart Windows, then try again, or use another input. Do not change registry permissions.");
+            throw std::runtime_error("Windows could not check microphone effect settings. Restart Windows and try again.");
+        }
         detail(L"\n  Type numbers to check or uncheck (example: 1,2).\n  A selects all available inputs. Enter continues with [x]. 0 cancels.\n");
         std::wcout<<L"\n  Your choice: "<<std::flush;
         std::wstring answer;if(!std::getline(std::wcin,answer))throw std::runtime_error("Cancelled. Nothing was changed.");
@@ -222,9 +270,9 @@ int wmain(int argc,wchar_t** argv){
             verifyIcons(staging+L"\\MicFilter.exe");
             std::wcout<<L"PASS package: 9 resources, EXE/DLL/icons, persistent multi-input checklist; no microphone changes.\n";result=0;
             if(testConsole){
-                std::vector<Device> fixture{{L"",L"Desktop microphone",L"",L"Ready to install",true,false},{L"",L"Headset microphone",L"",L"Ready to install",true,false},{L"",L"Other microphone",L"",L"Uses another audio effect",false,false}};
+                std::vector<Device> fixture{{L"",L"Desktop microphone",L"",L"Ready to install",true,false,UnavailReason::None},{L"",L"Headset microphone",L"",L"Ready to install",true,false,UnavailReason::None},{L"",L"Other microphone",L"",L"Uses another audio effect",false,false,UnavailReason::Conflict}};
                 if(testSingle)fixture.resize(1);
-                if(testBlocked){fixture.front().available=false;fixture.front().status=L"Uses another audio effect";}
+                if(testBlocked){fixture.front().available=false;fixture.front().reason=UnavailReason::Conflict;fixture.front().status=L"Uses another audio effect";}
                 const auto choices=chooseMicrophones(fixture);
                 std::wcout<<L"TEST console selection=";
                 for(size_t i=0;i<choices.size();++i){if(i)std::wcout<<L",";std::wcout<<choices[i]+1;}
@@ -256,7 +304,12 @@ int wmain(int argc,wchar_t** argv){
                     else for(const auto& guid:requested){bool found=false;for(size_t i=0;i<devices.size();++i)if(_wcsicmp(devices[i].guid.c_str(),guid.c_str())==0){choices.push_back(i);found=true;break;}if(!found)throw std::runtime_error("A selected microphone is no longer connected. Reconnect it and run setup again.");}
                     std::wstring endpointList;
                     for(auto choice:choices){
-                        const auto& selected=devices[choice];if(!selected.available)throw std::runtime_error("A selected microphone uses another audio effect. Its configuration was kept. Choose an available input.");
+                        const auto& selected=devices[choice];
+                        if(!selected.available){
+                            if(selected.reason==UnavailReason::MissingEffects)throw std::runtime_error("Windows has not created an effects store (FxProperties) for a selected microphone. Reconnect the microphone or restart Windows, then try again, or choose another input. Do not change registry permissions.");
+                            if(selected.reason==UnavailReason::AccessError)throw std::runtime_error("Windows could not check effect settings for a selected microphone. Restart Windows and try again, or choose another input.");
+                            throw std::runtime_error("A selected microphone uses another audio effect. Its configuration was kept. Choose an available input.");
+                        }
                         std::wstring report;bool compatible=false;
                         if(FAILED(checkAudio(selected.id,report,false,&compatible))){logLine(report);throw std::runtime_error("Windows could not open a selected microphone. Close audio apps, check microphone permissions in Windows Settings and try again.");}
                         if(!compatible){logLine(report);throw std::runtime_error("A selected microphone uses an unsupported format (1-8 channels, 8-192 kHz). Nothing was changed.");}

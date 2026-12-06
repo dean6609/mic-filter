@@ -35,6 +35,19 @@ try{
     Set-EndpointEffect -Key $key -Name $streamEffectSlot -Value '{00000000-0000-0000-0000-000000000099}'
     $rejected=$false;try{Restore-EndpointSnapshot $key $null $streamSnapshot}catch{$rejected=$true}
     if(-not $rejected -or $key.GetValue($effectSlot) -ne $ownClsid -or $key.GetValue($streamEffectSlot) -ne '{00000000-0000-0000-0000-000000000099}'){throw 'Modern rollback partially changed an endpoint with a concurrent foreign effect.'}
+    $key.DeleteValue($effectSlot,$false);$key.DeleteValue($streamEffectSlot,$false)
+    $composite15='{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},15'
+    $key.SetValue($composite15,[string[]]@('{889C03C8-ABAD-4004-BF0A-BC7BB825E166}'),[Microsoft.Win32.RegistryValueKind]::MultiString)
+    Assert-CompatibleEffectChain $key
+    $key.DeleteValue($composite15,$false)
+    foreach($compositeSlot in @(13,14,15)){
+        $slotName='{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},'+$compositeSlot
+        $values=if($compositeSlot -eq 15){[string[]]@('{889C03C8-ABAD-4004-BF0A-BC7BB825E166}','{00000000-0000-0000-0000-000000000099}')}else{[string[]]@('{00000000-0000-0000-0000-000000000099}')}
+        $key.SetValue($slotName,$values,[Microsoft.Win32.RegistryValueKind]::MultiString)
+        $rejected=$false;try{Assert-CompatibleEffectChain $key}catch{$rejected=$true}
+        $key.DeleteValue($slotName,$false)
+        if(-not $rejected){throw ('CompositeFX conflict on slot '+$compositeSlot+' was not rejected.')}
+    }
     $missingPath=$fixture+'\Capture\'+[guid]::NewGuid().ToString('B')+'\FxProperties'
     $missingParent=$base.CreateSubKey(($missingPath.Substring(0,$missingPath.LastIndexOf('\'))))
     $missingParent.Dispose()

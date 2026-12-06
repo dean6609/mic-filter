@@ -8,13 +8,34 @@
 #include <chrono>
 #include <csignal>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <vector>
+#include <signal.h>
 
 namespace {
 using namespace micfilter::cli;
 volatile std::sig_atomic_t interrupted=0;
 void onSignal(int){interrupted=1;}
+// Without SA_RESTART a blocking read (piped input, "Press Enter to close") ends on Ctrl+C too.
+void handleSignals(){
+    struct sigaction action{};sigemptyset(&action.sa_mask);action.sa_handler=onSignal;
+    for(const int number:{SIGINT,SIGTERM,SIGHUP})sigaction(number,&action,nullptr);
+    action.sa_handler=SIG_IGN;sigaction(SIGPIPE,&action,nullptr); // a closed window must still reach the cleanup
+}
+// One quoted Exec= argument for a .desktop file, per the Desktop Entry specification: the
+// quoting rules escape " ` $ \ with a backslash, then the string rules double every backslash,
+// and % is written %%. Empty when the path holds characters a desktop file cannot carry.
+std::string desktopExec(const std::string& path){
+    std::string value="\"";
+    for(const unsigned char c:path){
+        if(std::iscntrl(c))return {};
+        if(c=='"'||c=='`'||c=='$')value+="\\\\";
+        if(c=='\\')value+="\\\\\\";
+        value+=c=='%'?"%%":std::string(1,static_cast<char>(c));
+    }
+    return value+"\"";
+}
 
 struct Microphone {ma_device_id id;std::string name;bool isDefault;};
 // `previousDefault` names the microphone that was the system default before MicFilter's own
@@ -73,7 +94,7 @@ enum class Outcome {Quit,ChangeMicrophone,Lost};
 Outcome session(Engine& engine,Config& config,const Microphone& microphone,const VirtualMic& virtualMic){
     RawTerminal raw;const bool live=raw.active()&&useColor();
     if(!live)std::printf("  Reducing noise on %s. Press Ctrl+C to stop.\n",microphone.name.c_str());
-    float inLevel=0,outLevel=0;unsigned drawn=0;
+    float inLevel=0,outLevel=0;unsigned drawn=0;bool warnedUnhealthy=false;
     std::uint64_t lastFrames=0;auto lastAudio=std::chrono::steady_clock::now(),lastSound=lastAudio;
     for(;;){
         if(interrupted)return Outcome::Quit;
@@ -84,12 +105,14 @@ Outcome session(Engine& engine,Config& config,const Microphone& microphone,const
         const float inPeak=engine.inputPeak.exchange(0),outPeak=engine.outputPeak.exchange(0);
         if(inPeak>0)lastSound=now;
         inLevel=std::max(inPeak,inLevel*0.85f);outLevel=std::max(outPeak,outLevel*0.85f);
-        const bool stalled=now-lastAudio>std::chrono::seconds(3);
+        const bool stalled=now-lastAudio>std::chrono::seconds(3),healthy=engine.healthy.load();
+        if(!live&&!healthy&&!warnedUnhealthy){warn("Noise reduction stopped after an engine error; apps hear your original microphone. Restart MicFilter.");warnedUnhealthy=true;}
         if(now-lastAudio>std::chrono::seconds(8))return Outcome::Lost;
         if(live){
             rewind(drawn);
             const bool on=engine.enabled.load();
-            const auto state=stalled?yellow("● Waiting for microphone audio..."):on?green("● Reducing noise"):dim("○ Noise reduction is off - apps hear your original microphone");
+            const auto state=!healthy?red("● Noise reduction stopped after an engine error - apps hear your original microphone. Press m to restart it."):
+                stalled?yellow("● Waiting for microphone audio..."):on?green("● Reducing noise"):dim("○ Noise reduction is off - apps hear your original microphone");
             std::printf("  %s\n  %s\n\n",state.c_str(),dim(microphone.name+"  →  "+virtualMic.appName).c_str());
             std::printf("  Microphone  %s %4.0f dB\n",meter(inLevel).c_str(),std::max(-99.0f,decibels(inLevel)));
             std::printf("  Clean voice %s %4.0f dB\n\n",meter(outLevel).c_str(),std::max(-99.0f,decibels(outLevel)));
@@ -151,14 +174,53 @@ int installShortcut(bool remove){
         std::filesystem::copy_file(self,binary,std::filesystem::copy_options::overwrite_existing,error);
         if(error){fail("MicFilter could not be copied to "+binary.string());return 1;}
     }
+    const auto exec=desktopExec(binary.string());
+    if(exec.empty()){fail("Your home folder path cannot be used in a menu shortcut.");return 1;}
     std::ofstream file(shortcut,std::ios::trunc);
-    file<<"[Desktop Entry]\nType=Application\nName=MicFilter\nComment=Less background noise from your microphone\nExec=\""<<binary.string()
-        <<"\"\nTerminal=true\nIcon=audio-input-microphone\nCategories=AudioVideo;Audio;\n";
+    file<<"[Desktop Entry]\nType=Application\nName=MicFilter\nComment=Less background noise from your microphone\nExec="<<exec
+        <<"\nTerminal=true\nIcon=audio-input-microphone\nCategories=AudioVideo;Audio;\n";
     if(!file){fail("The menu shortcut could not be written.");return 1;}
     ok("MicFilter is now in your applications menu.");note("Remove it any time with: micfilter --uninstall");return 0;
 }
 #endif
 
+// Only the settings file remains after each save: no temporary file is ever left behind.
+bool onlySettingsFile(const std::filesystem::path& directory){
+    std::error_code error;unsigned files=0;bool clean=true;
+    for(const auto& entry:std::filesystem::directory_iterator(directory,error)){++files;clean=clean&&entry.path().filename()=="config";}
+    return !error&&clean&&files==1;
+}
+// The remembered default microphone: saved, sanitized, cleared, and a failed save changes nothing.
+bool configStorageWorks(const std::filesystem::path& directory){
+    std::error_code error;std::filesystem::remove_all(directory,error);
+    Config saved;saved.microphone="USB mic";saved.voice=1;saved.previousDefaultSource="alsa_input.usb-Test_Mic-00.mono-fallback";
+    bool passed=saveConfig(saved,directory)&&onlySettingsFile(directory)&&loadConfig(directory).previousDefaultSource==saved.previousDefaultSource;
+    passed=passed&&rememberPreviousSource({},directory)&&onlySettingsFile(directory);
+    const auto cleared=loadConfig(directory);
+    passed=passed&&cleared.previousDefaultSource.empty()&&cleared.microphone=="USB mic"&&cleared.voice==1;
+    {std::ifstream file(directory/"config");const std::string text((std::istreambuf_iterator<char>(file)),std::istreambuf_iterator<char>());passed=passed&&text.find("previous_default_source")==std::string::npos;}
+    passed=passed&&rememberPreviousSource("  source.one  ",directory)&&loadConfig(directory).previousDefaultSource=="source.one";
+    saved.previousDefaultSource="x\nvoice=3\r";passed=passed&&saveConfig(saved,directory);
+    const auto injected=loadConfig(directory);passed=passed&&injected.voice==1&&injected.previousDefaultSource=="xvoice=3";
+    {std::ofstream bad(directory/"config",std::ios::trunc);bad<<"previous_default_source= \x01name\x7f \r\n";}
+    passed=passed&&loadConfig(directory).previousDefaultSource=="name";
+    // A settings path that cannot be replaced: the save fails and its temporary file is removed.
+    std::filesystem::remove(directory/"config",error);std::filesystem::create_directories(directory/"config"/"blocked",error);
+    passed=passed&&!saveConfig(saved,directory)&&onlySettingsFile(directory);
+    std::filesystem::remove_all(directory/"config",error);
+#if !defined(__APPLE__)
+    passed=passed&&sourceToRestore("alsa_input.mic",true,"alsa_input.mic")=="alsa_input.mic"
+        &&sourceToRestore("alsa_input.mic",false,kSourceName)=="alsa_input.mic"
+        &&sourceToRestore("alsa_input.mic",false,"alsa_input.other").empty()
+        &&sourceToRestore(kSourceName,true,kSourceName).empty()&&sourceToRestore("bad name;rm",true,kSourceName).empty();
+#endif
+    return passed;
+}
+bool desktopExecWorks(){
+    return desktopExec("/home/a b/micfilter")=="\"/home/a b/micfilter\""
+        &&desktopExec("/x\"y$z`w\\v%")=="\"/x\\\\\"y\\\\$z\\\\`w\\\\\\\\v%%\""
+        &&desktopExec("/bad\npath").empty();
+}
 // Engine and storage checks that need no sound card; used by automated builds.
 int selfTest(){
     const auto directory=std::filesystem::temp_directory_path()/("micfilter-self-test-"+std::to_string(getpid()));
@@ -167,6 +229,7 @@ int selfTest(){
     passed=passed&&loaded.microphone==saved.microphone&&loaded.voice==3&&loaded.silencePermille==600&&loaded.wetPermille==850;
     {std::ofstream bad(directory/"config",std::ios::trunc);bad<<"voice=99\nsilence=7\noriginal=x\nnonsense\n";}
     const auto safe=loadConfig(directory);passed=passed&&safe.voice==0&&safe.silencePermille==0&&safe.wetPermille==1000;
+    passed=passed&&configStorageWorks(directory)&&desktopExecWorks();
     std::error_code error;std::filesystem::remove_all(directory,error);
     auto processor=std::make_unique<micfilter::RateProcessor>();passed=passed&&processor->initialize(1,48000);
     std::array<float,480> in{},out{};for(unsigned i=0;i<480;++i)in[i]=0.1f*std::sin(0.02f*static_cast<float>(i));
@@ -179,7 +242,7 @@ int selfTest(){
         ma_pcm_rb_uninit(&ring);
     }
     passed=passed&&decibels(1.0f)==0.0f&&decibels(0.0f)<-100.0f;
-    std::printf(passed?"PASS terminal app: saved choices, safe handling of a damaged settings file, mono engine, audio ring; no microphone opened.\n":"FAIL terminal app self-test.\n");
+    std::printf(passed?"PASS terminal app: saved choices, safe settings writes, remembered default microphone, damaged settings file, menu shortcut quoting, mono engine, audio ring; no microphone opened.\n":"FAIL terminal app self-test.\n");
     return passed?0:1;
 }
 void waitBeforeClosing(){
@@ -218,8 +281,7 @@ int main(int argc,char** argv){
 #if !defined(__APPLE__)
     if(!list)reopenInTerminal();
 #endif
-    std::signal(SIGINT,onSignal);std::signal(SIGTERM,onSignal);std::signal(SIGHUP,onSignal);
-    std::signal(SIGPIPE,SIG_IGN); // a closed window must still reach the cleanup below
+    handleSignals();
     if(!list)banner(micfilter::kVersionText);
 
     ma_context context;auto contextConfig=ma_context_config_init();contextConfig.pulse.pApplicationName="MicFilter";

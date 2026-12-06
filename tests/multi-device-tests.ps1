@@ -179,6 +179,20 @@ try {
     Assert ((Slot $first) -eq $ownClsid -and (Slot $second) -eq $ownClsid -and [IO.File]::ReadAllText($backup) -eq $saved) 'Shared-file update changed inputs or original backups.'
     foreach($stream in $runtimeFiles){$stream.Dispose()};$runtimeFiles=@()
     Assert ([BitConverter]::ToInt32([IO.File]::ReadAllBytes($stateFile),8) -eq 0 -and [BitConverter]::ToInt32([IO.File]::ReadAllBytes($optionsFile),8) -eq 3) 'Batch rollback lost disabled/profile settings.'
+    # Batch preflight must reject a missing FxProperties subkey without touching the other input or creating FxProperties.
+    $fifth='{00000000-0000-0000-0000-000000000005}'
+    New-Item -Path ($registry+'\Capture\'+$fifth) -Force | Out-Null
+    $missingSummary=Join-Path $privateRoot 'missing-fx-summary.txt'
+    $start.Arguments='-NoProfile -ExecutionPolicy Bypass -File "'+$source+'\setup-install.ps1" -EndpointList "'+$first+','+$fifth+'" -SummaryPath "'+$missingSummary+'"'
+    $process=[Diagnostics.Process]::Start($start);$output=$process.StandardOutput.ReadToEndAsync();$errorOutput=$process.StandardError.ReadToEndAsync()
+    if(-not $process.WaitForExit(15000)){$process.Kill();$process.WaitForExit();throw 'The isolated missing-FxProperties batch test timed out.'}
+    Assert ($process.ExitCode -eq 1) ('Missing FxProperties did not fail the batch: '+$output.Result+$errorOutput.Result)
+    $process.Dispose()
+    Assert (Test-Path -LiteralPath $missingSummary) ('Missing FxProperties batch did not write its summary: '+$errorOutput.Result)
+    $missingSummaryText=[IO.File]::ReadAllText($missingSummary)
+    Assert ($missingSummaryText -match 'FxProperties' -and $missingSummaryText -match 'Reconnect the microphone or restart Windows' -and $missingSummaryText -match 'Do not change registry permissions') ('Missing FxProperties summary lacked guidance: '+$missingSummaryText)
+    Assert (-not(Test-Path -LiteralPath ($registry+'\Capture\'+$fifth+'\FxProperties'))) 'Missing FxProperties batch created an FxProperties subkey.'
+    Assert ((Slot $first) -eq $ownClsid -and (Slot $second) -eq $ownClsid -and [IO.File]::ReadAllText($backup) -eq $saved) 'Missing FxProperties batch changed another microphone or installation.json.'
     Run-Fixture Remove $first
     Assert (-not(Slot $first) -and (Slot $second) -eq $ownClsid -and (Test-Path -LiteralPath $class)) 'Removing one input broke the other.'
     $modernKey=Get-Item -LiteralPath ($registry+'\Capture\'+$first+'\FxProperties')
