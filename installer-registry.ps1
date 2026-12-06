@@ -1,5 +1,5 @@
 ﻿# Shared constants and helpers, dot-sourced by install.ps1 and setup-install.ps1.
-$micFilterVersion='0.7.0'
+$micFilterVersion='0.7.1'
 $ownClsid='{CDB2B27A-3B40-4B79-95AA-123C7136D873}'
 # CLSIDs registered by builds released as WavoFilter. Updates and uninstall remove them once unused.
 $legacyClsids=@('{54F530A1-D045-4C70-8999-11CF13E0DDAF}','{6C78EB4F-8AE4-4461-BE4A-989C7C14C7B2}')
@@ -90,22 +90,23 @@ function Assert-CompatibleEffectChain($Key) {
 function Open-EndpointEffectsKey {
     param(
         [Parameter(Mandatory=$true)][string]$SubKey,
-        [Microsoft.Win32.RegistryHive]$Hive=[Microsoft.Win32.RegistryHive]::LocalMachine,
-        [switch]$CreateIfMissing
+        [Microsoft.Win32.RegistryHive]$Hive=[Microsoft.Win32.RegistryHive]::LocalMachine
     )
     $baseKey=[Microsoft.Win32.RegistryKey]::OpenBaseKey($Hive,[Microsoft.Win32.RegistryView]::Registry64)
     try {
         $rights=[Security.AccessControl.RegistryRights]::QueryValues -bor [Security.AccessControl.RegistryRights]::SetValue
         $key=$baseKey.OpenSubKey($SubKey,[Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree,$rights)
-        if(-not $key -and $CreateIfMissing){
+        if(-not $key){
             $separator=$SubKey.LastIndexOf('\')
             if($separator -le 0){throw 'Invalid effect path.'}
-            $parent=$baseKey.OpenSubKey($SubKey.Substring(0,$separator),[Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree,([Security.AccessControl.RegistryRights]::ReadKey -bor [Security.AccessControl.RegistryRights]::CreateSubKey))
+            $parent=$baseKey.OpenSubKey($SubKey.Substring(0,$separator),[Microsoft.Win32.RegistryKeyPermissionCheck]::ReadSubTree,[Security.AccessControl.RegistryRights]::ReadKey)
             if(-not $parent){throw 'The selected device does not exist.'}
-            try{$created=$parent.CreateSubKey($SubKey.Substring($separator+1));$created.Dispose()}finally{$parent.Dispose()}
-            $key=$baseKey.OpenSubKey($SubKey,[Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree,$rights)
+            $parent.Dispose()
+            if($SubKey.EndsWith('\FxProperties',[StringComparison]::OrdinalIgnoreCase)){
+                throw 'Windows has not created this microphone''s FxProperties registry key. MicFilter cannot safely create this Windows Audio-managed key. Reconnect the microphone or restart Windows, then try again. Do not change registry permissions.'
+            }
+            throw 'The device effect key does not exist.'
         }
-        if(-not $key){throw 'The device effect key does not exist.'}
         return $key
     } finally {$baseKey.Dispose()}
 }
