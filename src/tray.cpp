@@ -24,6 +24,7 @@ constexpr UINT idVoice=120; // idVoice+preset, presets 0..3
 constexpr UINT idAddMicrophones=130,idDevice=1000;
 struct Device{std::wstring id,name,guid;};
 std::vector<Device> devices;
+std::vector<std::wstring> menuGuids;
 Device selected;
 micfilter::StateMapping mapping;
 micfilter::StateMapping endpointTelemetry;
@@ -180,12 +181,19 @@ void installer(bool remove){
 }
 void installerFinished(){
     if(!installerProcess)return;
-    DWORD code=STILL_ACTIVE;if(!GetExitCodeProcess(installerProcess,&code)||code==STILL_ACTIVE)return;
+    DWORD code=1;
+    const bool gotExit=GetExitCodeProcess(installerProcess,&code)!=FALSE;
+    if(gotExit&&code==STILL_ACTIVE)return;
+    if(!gotExit)code=1;
     CloseHandle(installerProcess);installerProcess=nullptr;
+    const bool removing=installerRemoving;installerRemoving=false;
+    const auto endpointGuid=std::move(installerEndpointGuid);installerEndpointGuid.clear();
+    const auto resultPath=std::move(installerResultPath);installerResultPath.clear();
     enumerate();update();
-    const bool targetInstalled=installed(Device{L"",L"",installerEndpointGuid});
-    const bool success=code==0&&(installerRemoving?!targetInstalled:targetInstalled);
-    auto message=readResult(installerResultPath);
+    const bool targetInstalled=installed(Device{L"",L"",endpointGuid});
+    const bool success=gotExit&&code==0&&(removing?!targetInstalled:targetInstalled);
+    auto message=readResult(resultPath);
+    if(!resultPath.empty())DeleteFileW(resultPath.c_str());
     if(message.empty())message=L"The installer exited with code "+std::to_wstring(code)+L" and did not produce a report.\nCheck that all application files are present.\n\nExpected log: "+lastInstallerLog;
     else if(code==0&&!success)message=L"The installer finished, but the microphone change was not confirmed.\n\n"+message;
     MessageBoxW(window,message.c_str(),success?L"MicFilter - operation completed":L"MicFilter - installation failed",MB_OK|(success?MB_ICONINFORMATION:MB_ICONERROR));
@@ -262,11 +270,13 @@ void checkMicrophoneActivity(){
 }
 void activityFinished(){
     if(!activityProcess)return;
-    DWORD code=STILL_ACTIVE;if(!GetExitCodeProcess(activityProcess,&code))return;
-    if(code==STILL_ACTIVE){if(GetTickCount64()-activityStarted<15000)return;TerminateProcess(activityProcess,1);return;}
+    DWORD code=1;
+    const bool gotExit=GetExitCodeProcess(activityProcess,&code)!=FALSE;
+    if(gotExit&&code==STILL_ACTIVE){if(GetTickCount64()-activityStarted<15000)return;TerminateProcess(activityProcess,1);return;}
+    if(!gotExit)code=1;
     std::string report;char chunk[1024]{};DWORD bytes=0;
-    while(report.size()<8192&&ReadFile(activityPipe,chunk,sizeof(chunk),&bytes,nullptr)&&bytes)report.append(chunk,bytes);
-    CloseHandle(activityProcess);CloseHandle(activityPipe);activityProcess=activityPipe=nullptr;
+    if(gotExit&&activityPipe){while(report.size()<8192&&ReadFile(activityPipe,chunk,sizeof(chunk),&bytes,nullptr)&&bytes)report.append(chunk,bytes);}
+    CloseHandle(activityProcess);if(activityPipe)CloseHandle(activityPipe);activityProcess=activityPipe=nullptr;activityStarted=0;
     UINT64 captured=0;const auto marker=report.find("Frames=");if(marker!=std::string::npos){std::istringstream value(report.substr(marker+7));value>>captured;}
     auto* telemetry=activityTelemetry.get();auto* state=mapping.get();
     const bool observed=telemetry&&micfilter::read(telemetry->callbacks)>activityCallbacks;
@@ -284,7 +294,11 @@ void menu(){
     update();auto* state=mapping.get();if(!options.get())options.open();auto* option=options.get();
     micfilter::TrayMenuSettings settings{status,installed()&&state,option!=nullptr,installerProcess||activityProcess,
         option?micfilter::read(option->voicePreset):0,state?micfilter::read(state->thresholdPermille):0,state?micfilter::read(state->wetPermille):1000,{}};
-    for(size_t i=0;i<devices.size();++i)if(installed(devices[i]))settings.inputs.push_back({devices[i].name,idDevice+static_cast<UINT>(i),devices[i].guid==selected.guid});
+    menuGuids.clear();
+    for(const auto& device:devices)if(installed(device)){
+        settings.inputs.push_back({device.name,idDevice+static_cast<UINT>(menuGuids.size()),_wcsicmp(device.guid.c_str(),selected.guid.c_str())==0});
+        menuGuids.push_back(device.guid);
+    }
     HMENU m=micfilter::createTrayMenu(settings);
     POINT point{};GetCursorPos(&point);SetForegroundWindow(window);const auto command=TrackPopupMenu(m,TPM_RETURNCMD|TPM_RIGHTBUTTON,point.x,point.y,0,window,nullptr);DestroyMenu(m);
     if(command)PostMessageW(window,WM_COMMAND,command,0);PostMessageW(window,WM_NULL,0,0);Shell_NotifyIconW(NIM_SETFOCUS,&tray);
@@ -310,8 +324,16 @@ LRESULT CALLBACK procedure(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     case refreshMessage:enumerate();update();return 0;
     case micfilter::kControlMessage:update();return 0;
     case WM_COMMAND:{auto* p=mapping.get();
-        if(LOWORD(wp)>=idDevice&&LOWORD(wp)<idDevice+devices.size()){
-            if(!activityProcess){selected=devices[LOWORD(wp)-idDevice];endpointTelemetry.close();endpointTelemetry.openEndpoint(selected.guid);checkMicrophoneActivity();}update();return 0;
+        if(LOWORD(wp)>=idDevice&&static_cast<size_t>(LOWORD(wp)-idDevice)<menuGuids.size()){
+            const auto targetGuid=menuGuids[LOWORD(wp)-idDevice];
+            if(!activityProcess){
+                for(const auto& device:devices){
+                    if(_wcsicmp(device.guid.c_str(),targetGuid.c_str())==0){
+                        selected=device;endpointTelemetry.close();endpointTelemetry.openEndpoint(selected.guid);checkMicrophoneActivity();break;
+                    }
+                }
+            }
+            update();return 0;
         }
         switch(LOWORD(wp)){
         case idToggle:toggle();break;case idInfo:details();break;case idInstallerLog:openInstallerLog();break;case idInstall:installer(false);break;case idRemove:installer(true);break;
@@ -403,11 +425,12 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR,int){
     }LocalFree(argv);
     startup();
     HANDLE singleton=CreateMutexW(nullptr,FALSE,L"Local\\MicFilter.Tray.v1");
+    if(!singleton){CoUninitialize();return 1;}
     if(GetLastError()==ERROR_ALREADY_EXISTS){CloseHandle(singleton);CoUninitialize();return 0;}
     icons[0]=createIcon(RGB(75,210,125));icons[1]=createIcon(RGB(160,165,175));icons[2]=createIcon(RGB(240,180,65));
     WNDCLASSW cls{};cls.hInstance=instance;cls.lpfnWndProc=procedure;cls.lpszClassName=micfilter::kWindowClass;RegisterClassW(&cls);
     window=CreateWindowExW(0,micfilter::kWindowClass,L"MicFilter",0,0,0,0,0,nullptr,nullptr,instance,nullptr);
-    if(!window){CoUninitialize();return 1;}
+    if(!window){for(auto& icon:icons){if(icon){DestroyIcon(icon);icon=nullptr;}}CloseHandle(singleton);CoUninitialize();return 1;}
     taskbarCreated=RegisterWindowMessageW(L"TaskbarCreated");tray.cbSize=sizeof(tray);tray.hWnd=window;tray.uID=1;tray.uFlags=NIF_ICON|NIF_MESSAGE|NIF_TIP|NIF_SHOWTIP;
     tray.uCallbackMessage=trayMessage;tray.hIcon=icons[2];tray.uVersion=NOTIFYICON_VERSION_4;
     Shell_NotifyIconW(NIM_ADD,&tray);Shell_NotifyIconW(NIM_SETVERSION,&tray);SetTimer(window,1,1000,nullptr);update();
@@ -415,5 +438,5 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR,int){
     if(SUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_ALL,__uuidof(IMMDeviceEnumerator),reinterpret_cast<void**>(&notifier))))notifier->RegisterEndpointNotificationCallback(callback);
     MSG message{};while(GetMessageW(&message,nullptr,0,0)>0){TranslateMessage(&message);DispatchMessageW(&message);}
     if(notifier){notifier->UnregisterEndpointNotificationCallback(callback);notifier->Release();}callback->Release();
-    for(auto icon:icons)DestroyIcon(icon);if(singleton)CloseHandle(singleton);CoUninitialize();return 0;
+    for(auto& icon:icons){if(icon){DestroyIcon(icon);icon=nullptr;}}CloseHandle(singleton);CoUninitialize();return 0;
 }

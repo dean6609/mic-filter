@@ -107,8 +107,10 @@ public:
         if(!initialized_)return APOERR_NOT_INITIALIZED;
         HANDLE duplicate=nullptr;
         if(changed&&!DuplicateHandle(GetCurrentProcess(),changed,GetCurrentProcess(),&duplicate,EVENT_MODIFY_STATE,FALSE,0))return HRESULT_FROM_WIN32(GetLastError());
+        HANDLE stopTimer=nullptr;
         AcquireSRWLockExclusive(&effectsLock_);
         if(effectsEvent_)CloseHandle(effectsEvent_);effectsEvent_=duplicate;
+        if(!duplicate&&effectsTimer_){stopTimer=effectsTimer_;effectsTimer_=nullptr;}
         reportedEnabled_=micfilter::snapshot(mapping_.get()).enabled;
         HRESULT result=S_OK;
         if(duplicate&&!effectsTimer_&&!CreateTimerQueueTimer(&effectsTimer_,nullptr,effectsChanged,this,250,250,WT_EXECUTEDEFAULT)){
@@ -119,6 +121,7 @@ public:
             if(*effects){**effects=kNoiseSuppressionEffect;*count=1;}else result=E_OUTOFMEMORY;
         }
         ReleaseSRWLockExclusive(&effectsLock_);
+        if(stopTimer)DeleteTimerQueueTimer(nullptr,stopTimer,INVALID_HANDLE_VALUE);
         return result;
     }
     HRESULT STDMETHODCALLTYPE GetLatency(HNSTIME* time) override {
@@ -167,12 +170,13 @@ public:
         UNCOMPRESSEDAUDIOFORMAT a{},b{};
         if(!format(in[0]->pFormat,a)||!format(out[0]->pFormat,b)||a.dwSamplesPerFrame!=b.dwSamplesPerFrame||a.fFramesPerSecond!=b.fFramesPerSecond)return report(L"Lock format",APOERR_INVALID_CONNECTION_FORMAT);
         if(!in[0]->u32MaxFrameCount || out[0]->u32MaxFrameCount<in[0]->u32MaxFrameCount)return report(L"Lock buffer capacity",APOERR_INVALID_OUTPUT_MAXFRAMECOUNT);
-        channels_=a.dwSamplesPerFrame;rate_=a.fFramesPerSecond;maxFrames_=in[0]->u32MaxFrameCount;
-        supported_=processor_.initialize(channels_,static_cast<unsigned>(rate_));
-        if(!supported_)return E_OUTOFMEMORY;
+        const UINT32 channels=a.dwSamplesPerFrame,maxFrames=in[0]->u32MaxFrameCount;
+        const float rate=a.fFramesPerSecond;
+        if(!processor_.initialize(channels,static_cast<unsigned>(rate))){supported_=false;return E_OUTOFMEMORY;}
+        channels_=channels;rate_=rate;maxFrames_=maxFrames;supported_=true;
         for(auto* state:{mapping_.get(),endpointTelemetry_.get()})if(state) {
             InterlockedExchange(&state->channels,channels_);InterlockedExchange(&state->sampleRate,static_cast<LONG>(rate_));
-            InterlockedExchange(&state->formatSupported,supported_?1:0);
+            InterlockedExchange(&state->formatSupported,1);
         }
         locked_=true;return report(L"LockForProcess",S_OK);
     }

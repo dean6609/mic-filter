@@ -12,6 +12,8 @@ from a terminal:
      keep their own choice, pick "MicFilter-Microphone".
   3. Keep the window open while you talk. Press q to stop: the virtual
      microphone is removed and your previous default microphone comes back.
+     If the window was force-closed instead, open MicFilter again: it removes
+     the leftover virtual microphone and brings your previous default back.
 
 ADD IT TO YOUR APPLICATIONS MENU (optional, no administrator rights)
 
@@ -25,7 +27,8 @@ m      change microphone           q  quit
 REQUIREMENTS
 A desktop with PipeWire (pipewire-pulse) or PulseAudio and the "pactl" tool,
 which most distributions install by default. If it is missing, MicFilter shows
-the command to install it.
+the command to install it. MicFilter runs on Ubuntu 22.04 or newer, or any
+distribution with glibc 2.35 or newer.
 
 Everything runs on your computer. Nothing is recorded or uploaded.
 Licenses for MicFilter, RNNoise, the SpeexDSP resampler and miniaudio are

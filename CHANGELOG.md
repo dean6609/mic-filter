@@ -1,8 +1,11 @@
 # Changelog
 
-## 0.7.1 — 2026-12-02
+## 0.7.1 — 2026-12-06
 
-- Fix setup failing on microphones whose Windows Audio `FxProperties` key is missing. Setup now stops before making changes and explains how to retry; it does not attempt to create a Windows-managed key or change registry permissions.
+- Handle microphones whose Windows Audio `FxProperties` key is missing instead of failing with a registry access-denied error. Both `MicFilter-Setup.exe` and the PowerShell preflight now detect the missing key before making any changes, explain the options clearly, and never attempt to create a Windows-managed key or change registry permissions.
+- Detect modern Windows `CompositeFX` manufacturer audio effect chains (slots 13–15) during setup and preflight so manufacturer enhancements stay untouched, fix status reporting when legacy and modern slots interact, and translate registry permission errors into plain English.
+- Windows reliability fixes: prevent a tray menu selection mismatch if microphones change while the menu is open, ensure the tray cannot get stuck if a helper process check fails, stop the APO's 250 ms notification timer when unsubscribed, avoid mutating APO format state on failed initialization, and clean up the Settings > Apps entry if a fresh install fails late.
+- Linux and macOS terminal app reliability: save settings atomically via a temporary file, remember the previous Linux default microphone while the virtual microphone is active so reopening after a force-close restores it, ignore lone `ESC` / split arrow reads instead of quitting, handle `Ctrl+C` cleanly without `SA_RESTART`, properly quote `.desktop` `Exec=` paths, and surface engine health warnings in the live view.
 
 ## 0.7.0 — 2026-11-15
 

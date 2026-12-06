@@ -81,6 +81,14 @@ function Assert-CompatibleEffectChain($Key) {
         $ownedStream=$slot -eq 5 -and $ours -contains $value
         if($value -and -not $discoveryOnly -and -not $ownedStream){throw 'This microphone uses manufacturer audio enhancements. Choose another input; its existing effects have been kept.'}
     }
+    foreach($slot in @(13,14,15)){
+        $entries=@($Key.GetValue('{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},'+$slot) | Where-Object {$_})
+        foreach($entry in $entries){
+            $discoveryOnly=$slot -eq 15 -and $entry -eq '{889C03C8-ABAD-4004-BF0A-BC7BB825E166}'
+            $ownedStream=$slot -eq 13 -and $ours -contains $entry
+            if(-not $discoveryOnly -and -not $ownedStream){throw 'This microphone uses manufacturer audio enhancements. Choose another input; its existing effects have been kept.'}
+        }
+    }
     # Keep driver associations and Microsoft's discovery-only proxy untouched. Neither proves
     # that our legacy effect slot conflicts; setup checks capture and per-input APO activity.
 }
@@ -95,15 +103,23 @@ function Open-EndpointEffectsKey {
     $baseKey=[Microsoft.Win32.RegistryKey]::OpenBaseKey($Hive,[Microsoft.Win32.RegistryView]::Registry64)
     try {
         $rights=[Security.AccessControl.RegistryRights]::QueryValues -bor [Security.AccessControl.RegistryRights]::SetValue
-        $key=$baseKey.OpenSubKey($SubKey,[Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree,$rights)
+        try {
+            $key=$baseKey.OpenSubKey($SubKey,[Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree,$rights)
+        } catch [Security.SecurityException],[UnauthorizedAccessException] {
+            throw 'Windows denied access to this microphone''s effect settings. Do not change registry permissions; choose another input or try again after restarting Windows.'
+        }
         if(-not $key){
             $separator=$SubKey.LastIndexOf('\')
             if($separator -le 0){throw 'Invalid effect path.'}
-            $parent=$baseKey.OpenSubKey($SubKey.Substring(0,$separator),[Microsoft.Win32.RegistryKeyPermissionCheck]::ReadSubTree,[Security.AccessControl.RegistryRights]::ReadKey)
+            try {
+                $parent=$baseKey.OpenSubKey($SubKey.Substring(0,$separator),[Microsoft.Win32.RegistryKeyPermissionCheck]::ReadSubTree,[Security.AccessControl.RegistryRights]::ReadKey)
+            } catch [Security.SecurityException],[UnauthorizedAccessException] {
+                throw 'Windows denied access to this microphone''s effect settings. Do not change registry permissions; choose another input or try again after restarting Windows.'
+            }
             if(-not $parent){throw 'The selected device does not exist.'}
             $parent.Dispose()
             if($SubKey.EndsWith('\FxProperties',[StringComparison]::OrdinalIgnoreCase)){
-                throw 'Windows has not created this microphone''s FxProperties registry key. MicFilter cannot safely create this Windows Audio-managed key. Reconnect the microphone or restart Windows, then try again. Do not change registry permissions.'
+                throw 'Windows has not created this microphone''s FxProperties registry key. Some microphones and drivers do not support Windows Audio effects, and MicFilter cannot safely create this Windows Audio-managed key. Reconnect the microphone or restart Windows, then try again, or choose another input. Do not change registry permissions.'
             }
             throw 'The device effect key does not exist.'
         }
@@ -130,10 +146,12 @@ function Get-CaptureEffectSlots {
         $fx=Join-Path $device.PSPath 'FxProperties'
         if(-not(Test-Path -LiteralPath $fx)){continue}
         $key=Get-Item -LiteralPath $fx
-        foreach($slot in @($effectSlot,$streamEffectSlot)){
-            $value=$key.GetValue($slot)
-            if($ours -contains $value){[pscustomobject]@{EndpointText=$device.PSChildName;Clsid=$value};break}
-        }
+        try{
+            foreach($slot in @($effectSlot,$streamEffectSlot)){
+                $value=$key.GetValue($slot)
+                if($ours -contains $value){[pscustomobject]@{EndpointText=$device.PSChildName;Clsid=$value};break}
+            }
+        }finally{$key.Dispose()}
     }
 }
 function Remove-LegacyRegistrations {
