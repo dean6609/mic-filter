@@ -29,12 +29,13 @@ Only a C/C++ compiler is needed (`cc`/`c++`, or set `CC`/`CXX`); there is nothin
 
 | File | Responsibility |
 | --- | --- |
-| `src/setup.cpp`, `src/setup_selection.h` | Single-file bootstrap, colored console checklist, multiple-input selection, elevation, protected extraction. |
-| `setup-install.ps1` | Batch installation transaction, per-input capture probes, shortcuts, Settings > Apps entry, rollback, cleanup of older files. |
+| `src/setup.cpp`, `src/setup_selection.h`, `src/endpoint_effects.h` | Single-file bootstrap, colored console checklist, multiple-input selection, `FxProperties`/`Disable_SysFx` inspection, read-only `--diagnose`, Virtual Microphone mode option, elevation, protected extraction. |
+| `setup-install.ps1` | Batch installation transaction (and `-VirtualMicOnly` mode), per-input capture probes, shortcuts, Settings > Apps entry, rollback, cleanup of older files. |
 | `install.ps1` | `Install`/`Remove` for one microphone (registry association, backup, COM/APO registration, control file) and full `Uninstall`. |
 | `installer-registry.ps1` | Shared version and IDs, minimum registry rights, exact effect-value updates, device restart, delete-or-schedule-at-restart. |
-| `src/tray.cpp` | Tray controls, selected endpoint, diagnostics and command-line control. |
-| `src/tray_menu.h` | Compact native tray submenus and isolated menu checks. |
+| `src/tray.cpp` | Tray controls, selected endpoint, Virtual Microphone controls, diagnostics and command-line control. |
+| `src/tray_menu.h` | Compact native tray submenus (including Virtual microphone) and isolated menu checks. |
+| `src/win_bridge.h`, `src/win_bridge.cpp`, `src/win_bridge_session.h`, `src/bridge_logic.h` | Windows Virtual Microphone mode: dedicated MTA WASAPI bridge reusing `cli_engine.h`, brand-agnostic virtual cable ranking, feedback-loop protection and on-demand `IAudioSessionManager2` capture gating. |
 | `src/shared.h` | Stable 64-byte control/telemetry ABI (`state.bin`) and the options file (`options.bin`). |
 | `src/apo.cpp` | COM aggregation, APO lifecycle, negotiation and audio callbacks. |
 | `src/settings.h`, `src/platform.h`, `src/version.h` | Portable pieces shared by every system: per-callback controls, memory locking, denormal protection, version text. |

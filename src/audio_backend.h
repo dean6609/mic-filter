@@ -8,7 +8,12 @@
 #define MA_NO_NODE_GRAPH
 #define MA_NO_ENGINE
 #define MA_ENABLE_ONLY_SPECIFIC_BACKENDS
-#if defined(__APPLE__)
+#if defined(_WIN32)
+#define MA_ENABLE_WASAPI
+#if defined(MICFILTER_ENABLE_NULL_BACKEND)
+#define MA_ENABLE_NULL
+#endif
+#elif defined(__APPLE__)
 #define MA_ENABLE_COREAUDIO
 #else
 #define MA_ENABLE_PULSEAUDIO

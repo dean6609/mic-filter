@@ -1,8 +1,9 @@
 ﻿# Shared constants and helpers, dot-sourced by install.ps1 and setup-install.ps1.
-$micFilterVersion='0.7.1'
+$micFilterVersion='0.7.2'
 $ownClsid='{CDB2B27A-3B40-4B79-95AA-123C7136D873}'
 # CLSIDs registered by builds released as WavoFilter. Updates and uninstall remove them once unused.
 $legacyClsids=@('{54F530A1-D045-4C70-8999-11CF13E0DDAF}','{6C78EB4F-8AE4-4461-BE4A-989C7C14C7B2}')
+# Legacy post-mix (GFX) slot 2; modern endpoints use SFX (slot 5) + streaming modes.
 $effectSlot='{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},2'
 $streamEffectSlot='{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},5'
 $streamModesSlot='{d3993a3f-99c2-4402-b5ec-a92a0367664b},5'
@@ -39,9 +40,20 @@ function Get-StreamSnapshot($Key) {
     }
 }
 function Use-StreamEffect($Key) {
-    # Modern effects cause Windows to choose the SFX/MFX/EFX graph instead of LFX/GFX.
+    # Modern effects (including CompositeFX multi-string slots 13-15) cause Windows
+    # to choose the SFX/MFX/EFX graph instead of legacy slots.
     foreach($slot in @(5,6,7)){if($Key.GetValue('{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},'+$slot)){return $true}}
+    foreach($slot in @(13,14,15)){
+        $entries=@($Key.GetValue('{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},'+$slot) | Where-Object {$_})
+        if($entries.Count -gt 0){return $true}
+    }
     return $false
+}
+function Test-EndpointEffectsDisabled($Key) {
+    $name='{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},5'
+    $value=$Key.GetValue($name)
+    if($null -eq $value -or $Key.GetValueKind($name) -ne [Microsoft.Win32.RegistryValueKind]::DWord){return $false}
+    return [int]$value -ne 0
 }
 function Same-Values($Left,$Right) {return (@($Left) -join "`0") -ceq (@($Right) -join "`0")}
 function Restore-EndpointSnapshot([Microsoft.Win32.RegistryKey]$Key,$Original,[object[]]$StreamValues=@()) {
@@ -119,7 +131,7 @@ function Open-EndpointEffectsKey {
             if(-not $parent){throw 'The selected device does not exist.'}
             $parent.Dispose()
             if($SubKey.EndsWith('\FxProperties',[StringComparison]::OrdinalIgnoreCase)){
-                throw 'Windows has not created this microphone''s FxProperties registry key. Some microphones and drivers do not support Windows Audio effects, and MicFilter cannot safely create this Windows Audio-managed key. Reconnect the microphone or restart Windows, then try again, or choose another input. Do not change registry permissions.'
+                throw 'Windows has not created an effects store (FxProperties) for this microphone because its driver does not register Windows Audio capture effects. Reconnecting or restarting Windows will not create it. Choose another microphone, or use MicFilter''s Virtual Microphone mode (MicFilter-Setup.exe --virtual-mic) with a virtual audio cable.'
             }
             throw 'The device effect key does not exist.'
         }

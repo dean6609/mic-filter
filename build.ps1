@@ -31,14 +31,21 @@ foreach($file in @('x86cpu','x86_dnn_map','nnet_avx2','nnet_sse4_1')){
     if($LASTEXITCODE -ne 0){throw ('Could not compile '+$file)}
 }
 $cppFlags=@('-std=c++20','-Wall','-Wextra','-Wno-unknown-pragmas','-static')
+$miniaudio=Join-Path $root 'vendor\miniaudio'
+$audioBackendObject=Join-Path $objects 'audio_backend.o'
+& $cc @common ('-I'+$miniaudio) '-c' (Join-Path $root 'src\audio_backend.c') '-o' $audioBackendObject
+if($LASTEXITCODE -ne 0){throw 'Could not compile the audio backend'}
+$audioBackendTestObject=Join-Path $objects 'audio_backend_test.o'
+& $cc @common '-DMICFILTER_ENABLE_NULL_BACKEND' ('-I'+$miniaudio) '-c' (Join-Path $root 'src\audio_backend.c') '-o' $audioBackendTestObject
+if($LASTEXITCODE -ne 0){throw 'Could not compile the test audio backend'}
 $appResource=Join-Path $objects 'app.o'
 Push-Location (Join-Path $root 'src')
 try{& (Join-Path $compilerFolder.FullName 'bin\windres.exe') '-i' 'app.rc' '-o' $appResource '-O' 'coff';if($LASTEXITCODE -ne 0){throw 'Could not compile the application icon.'}}finally{Pop-Location}
 & $cxx @common @cppFlags '-shared' (Join-Path $root 'src\apo.cpp') (Join-Path $root 'src\dsp.cpp') (Join-Path $root 'src\voice.cpp') (Join-Path $root 'src\rate_processor.cpp') (Join-Path $root 'src\apo.def') @rnObjects '-lole32' '-luuid' '-ladvapi32' '-o' (Join-Path $output 'MicFilterAPO.dll')
 if($LASTEXITCODE -ne 0){throw 'Could not compile APO'}
-& $cxx @common @cppFlags '-municode' '-mwindows' (Join-Path $root 'src\tray.cpp') $appResource '-lole32' '-luuid' '-lshell32' '-lpropsys' '-ladvapi32' '-lgdi32' '-luser32' '-o' (Join-Path $output 'MicFilter.exe')
+& $cxx @common @cppFlags ('-I'+$miniaudio) '-municode' '-mwindows' (Join-Path $root 'src\tray.cpp') (Join-Path $root 'src\win_bridge.cpp') (Join-Path $root 'src\dsp.cpp') (Join-Path $root 'src\voice.cpp') (Join-Path $root 'src\rate_processor.cpp') $audioBackendObject @rnObjects $appResource '-lole32' '-luuid' '-lshell32' '-lpropsys' '-ladvapi32' '-lgdi32' '-luser32' '-o' (Join-Path $output 'MicFilter.exe')
 if($LASTEXITCODE -ne 0){throw 'Could not compile the tray application'}
-& $cxx @common @cppFlags (Join-Path $root 'tests\tests.cpp') (Join-Path $root 'tests\dsp_tests.cpp') ('-I'+(Join-Path $root 'tests')) (Join-Path $root 'src\dsp.cpp') (Join-Path $root 'src\voice.cpp') (Join-Path $root 'src\rate_processor.cpp') @rnObjects '-lole32' '-luuid' '-o' (Join-Path $output 'MicFilterTests.exe')
+& $cxx @common @cppFlags '-DMICFILTER_ENABLE_NULL_BACKEND' ('-I'+$miniaudio) (Join-Path $root 'tests\tests.cpp') (Join-Path $root 'tests\dsp_tests.cpp') ('-I'+(Join-Path $root 'tests')) (Join-Path $root 'src\win_bridge.cpp') (Join-Path $root 'src\dsp.cpp') (Join-Path $root 'src\voice.cpp') (Join-Path $root 'src\rate_processor.cpp') $audioBackendTestObject @rnObjects '-lole32' '-luuid' '-ladvapi32' '-o' (Join-Path $output 'MicFilterTests.exe')
 if($LASTEXITCODE -ne 0){throw 'Could not compile tests'}
 foreach($scriptName in @('install.ps1','installer-registry.ps1')){
     $scriptText=Get-Content -LiteralPath (Join-Path $root $scriptName) -Raw -Encoding UTF8
@@ -46,6 +53,11 @@ foreach($scriptName in @('install.ps1','installer-registry.ps1')){
 }
 Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination (Join-Path $output 'LICENSE') -Force
 Copy-Item -LiteralPath (Join-Path $rn 'COPYING') -Destination (Join-Path $output 'RNNOISE-LICENSE.txt') -Force
+$miniaudioText=[IO.File]::ReadAllText((Join-Path $miniaudio 'miniaudio.h'))
+$miniaudioMarker='This software is available as a choice of the following licenses'
+$miniaudioIndex=$miniaudioText.LastIndexOf($miniaudioMarker,[StringComparison]::Ordinal)
+if($miniaudioIndex -lt 0){throw 'Could not extract miniaudio license text.'}
+[IO.File]::WriteAllText((Join-Path $output 'MINIAUDIO-LICENSE.txt'),$miniaudioText.Substring($miniaudioIndex),[Text.UTF8Encoding]::new($false))
 $resampleNotice=(Get-Content -LiteralPath (Join-Path $resampler 'resample.c') -TotalCount 29) -join [Environment]::NewLine
 [IO.File]::WriteAllText((Join-Path $output 'SPEEX-LICENSE.txt'),$resampleNotice+[Environment]::NewLine+[Environment]::NewLine+(Get-Content -LiteralPath (Join-Path $resampler 'COPYING') -Raw),[Text.UTF8Encoding]::new($false))
 Write-Host ('Build ready: '+$output)

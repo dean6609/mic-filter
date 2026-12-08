@@ -2,8 +2,10 @@
 #include "shared.h"
 #include "dsp_tests.h"
 #include "dsp.h"
+#include "endpoint_effects.h"
 #include "rate_processor.h"
 #include "apo_sdk.h"
+#include "win_bridge.h"
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -150,7 +152,53 @@ void apoTests(IPropertyStore* endpoint=nullptr){
     rt->Release();config->Release();apo->Release();require(unload()==S_OK,"COM references leaked");FreeLibrary(library);
     std::cout<<"PASS APO: DLL/COM factory, all interfaces, negotiation, locking, metadata, bounds, 44.1 kHz processing and safe missing-control bypass, reference counts\n";
 }
-int main(){try{CoInitializeEx(nullptr,COINIT_MULTITHREADED);{PrivateState state;dspTests();rateTests();apoTests();state.enable();apoTests();micfilter::StateMapping telemetry;require(telemetry.open(),"open private telemetry");require(micfilter::read(telemetry.get()->callbacks)==3&&micfilter::read(telemetry.get()->producerPid)==static_cast<LONG>(GetCurrentProcessId()),"private APO telemetry");
+void endpointEffectsTests(){
+    GUID id{};wchar_t guidText[40]{};
+    require(SUCCEEDED(CoCreateGuid(&id))&&StringFromGUID2(id,guidText,40)>0,"fixture guid");
+    const std::wstring root=std::wstring(L"Software\\MicFilter.FxTest.")+guidText;
+    struct Cleanup { std::wstring path; ~Cleanup(){ RegDeleteTreeW(HKEY_CURRENT_USER,path.c_str()); } } cleanup{root};
+
+    // 1. Missing FxProperties -> MissingEffects
+    const auto missing=micfilter::inspectEndpointEffects(HKEY_CURRENT_USER,root+L"\\Missing\\FxProperties");
+    require(!missing.available&&!missing.fxKeyPresent&&missing.reason==micfilter::UnavailReason::MissingEffects,"missing FxProperties not classified");
+
+    // 2. Empty FxProperties with Disable_SysFx = 1 -> available, effectsDisabled flagged
+    HKEY key=nullptr;
+    require(RegCreateKeyExW(HKEY_CURRENT_USER,(root+L"\\Disabled\\FxProperties").c_str(),0,nullptr,0,KEY_SET_VALUE,nullptr,&key,nullptr)==ERROR_SUCCESS,"create disabled fixture");
+    const DWORD disabled=1;
+    require(RegSetValueExW(key,L"{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},5",0,REG_DWORD,reinterpret_cast<const BYTE*>(&disabled),sizeof(disabled))==ERROR_SUCCESS,"write Disable_SysFx");
+    RegCloseKey(key);
+    const auto disReport=micfilter::inspectEndpointEffects(HKEY_CURRENT_USER,root+L"\\Disabled\\FxProperties");
+    require(disReport.available&&disReport.fxKeyPresent&&disReport.hasDisableSysFx&&disReport.effectsDisabled,"Disable_SysFx=1 not detected");
+
+    // 3. CompositeFX slot 15 with Microsoft discovery proxy -> available; slot 13 with own CLSID -> installed
+    require(RegCreateKeyExW(HKEY_CURRENT_USER,(root+L"\\Composite\\FxProperties").c_str(),0,nullptr,0,KEY_SET_VALUE,nullptr,&key,nullptr)==ERROR_SUCCESS,"create composite fixture");
+    const std::wstring proxyMulti=std::wstring(L"{889C03C8-ABAD-4004-BF0A-BC7BB825E166}")+L'\0'+L'\0';
+    require(RegSetValueExW(key,L"{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},15",0,REG_MULTI_SZ,reinterpret_cast<const BYTE*>(proxyMulti.data()),static_cast<DWORD>(proxyMulti.size()*sizeof(wchar_t)))==ERROR_SUCCESS,"write proxy slot 15");
+    const std::wstring ownMulti=std::wstring(micfilter::kClsidText)+L'\0'+L'\0';
+    require(RegSetValueExW(key,L"{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},13",0,REG_MULTI_SZ,reinterpret_cast<const BYTE*>(ownMulti.data()),static_cast<DWORD>(ownMulti.size()*sizeof(wchar_t)))==ERROR_SUCCESS,"write own slot 13");
+    RegCloseKey(key);
+    const auto compReport=micfilter::inspectEndpointEffects(HKEY_CURRENT_USER,root+L"\\Composite\\FxProperties");
+    require(compReport.available&&compReport.installed,"CompositeFX proxy + own slot 13 misclassified");
+
+    // 4. Foreign effect in CompositeFX slot 14 -> Conflict, and diagnose report omits GUIDs/CLSIDs
+    require(RegCreateKeyExW(HKEY_CURRENT_USER,(root+L"\\Conflict\\FxProperties").c_str(),0,nullptr,0,KEY_SET_VALUE,nullptr,&key,nullptr)==ERROR_SUCCESS,"create conflict fixture");
+    const std::wstring otherMulti=std::wstring(L"{12345678-1234-1234-1234-1234567890AB}")+L'\0'+L'\0';
+    require(RegSetValueExW(key,L"{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},14",0,REG_MULTI_SZ,reinterpret_cast<const BYTE*>(otherMulti.data()),static_cast<DWORD>(otherMulti.size()*sizeof(wchar_t)))==ERROR_SUCCESS,"write foreign slot 14");
+    RegCloseKey(key);
+    const auto confReport=micfilter::inspectEndpointEffects(HKEY_CURRENT_USER,root+L"\\Conflict\\FxProperties");
+    require(!confReport.available&&confReport.reason==micfilter::UnavailReason::Conflict,"CompositeFX foreign slot 14 not rejected");
+
+    const auto diag=micfilter::formatDiagnoseReport(L"0.7.2",L"Windows 10 (Build 19045)",{
+        {L"USB Microphone",L"USB",L"wdma_usb.inf",L"Microsoft",missing},
+        {L"Laptop Mic",L"HDAUDIO",L"oem.inf",L"Vendor",confReport}
+    });
+    require(diag.find(L"FxProperties:    Missing")!=std::wstring::npos,"diagnose missing FxProperties text");
+    require(diag.find(L"CompositeFX,14=Other effect")!=std::wstring::npos,"diagnose missing categorized slot");
+    require(diag.find(L"{")==std::wstring::npos,"diagnose leaked a GUID or CLSID");
+    std::cout<<"PASS endpoint effects & diagnostics: missing FxProperties, Disable_SysFx, CompositeFX proxy/own/conflict, privacy-safe report\n";
+}
+int main(){try{CoInitializeEx(nullptr,COINIT_MULTITHREADED);{PrivateState state;dspTests();rateTests();bridgeLogicTests();endpointEffectsTests();require(micfilter::winBridgeSelfTest(),"Windows virtual microphone bridge self-test failed");std::cout<<"PASS Windows virtual mic bridge: HKCU config persistence and null-backend engine\n";apoTests();state.enable();apoTests();micfilter::StateMapping telemetry;require(telemetry.open(),"open private telemetry");require(micfilter::read(telemetry.get()->callbacks)==3&&micfilter::read(telemetry.get()->producerPid)==static_cast<LONG>(GetCurrentProcessId()),"private APO telemetry");
     const std::wstring first=L"{00000000-0000-0000-0000-000000000001}",second=L"{00000000-0000-0000-0000-000000000002}";
     state.endpoint(first);state.endpoint(second);EndpointStore firstStore(first),secondStore(second);micfilter::StateMapping a,b;
     require(a.openEndpoint(first)&&b.openEndpoint(second),"map per-input telemetry");apoTests(&firstStore);

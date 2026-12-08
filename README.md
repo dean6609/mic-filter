@@ -93,7 +93,7 @@ Your choices are remembered automatically between runs.
 ## Good to know
 
 - **Supported platforms.** Windows x64 (Intel/AMD), Linux x86_64 and macOS on Apple silicon. On Windows, USB and Bluetooth mics can work depending on the driver. Check [docs/validation.md](docs/validation.md) for tested setups.
-- **Conflicting effects and missing `FxProperties` keys.** Setup keeps other audio effects intact (including modern `CompositeFX` chains) instead of overwriting them. Some USB and class-driver mics also do not get an `FxProperties` key from Windows. Setup catches both before making any changes and never alters Windows registry permissions.
+- **Conflicting effects and missing `FxProperties` keys.** Setup keeps other audio effects intact (including modern `CompositeFX` chains) instead of overwriting them. Some generic USB class-driver mics (especially on Windows 10) also do not get an `FxProperties` key from their driver. Setup detects both before making any changes, never alters Windows registry permissions, and offers **Virtual Microphone mode** (`MicFilter-Setup.exe --virtual-mic`) to route cleaned audio through a user-installed Windows virtual audio cable driver. Run `MicFilter-Setup.exe --diagnose` for a privacy-safe read-only compatibility report.
 - **RAW and exclusive capture.** Apps that open a microphone in RAW or exclusive mode bypass all Windows audio effects including MicFilter.
 - **After a Windows or driver update.** If an update resets your microphone driver and removes the filter, run the installer again. Your saved settings stay right where you left them.
 - **Uninstalling on Windows.** Go to **Settings → Apps → Installed apps → MicFilter → Uninstall**. Every microphone is restored to its original state.
@@ -109,4 +109,4 @@ MicFilter builds completely offline on your own computer. Windows uses a pinned 
 
 ## License
 
-[GPL-3.0](LICENSE). Built with [RNNoise](https://github.com/xiph/rnnoise) and the SpeexDSP resampler (BSD licenses) plus [miniaudio](https://miniaud.io) (public domain / MIT-0) on Linux and macOS.
+[GPL-3.0](LICENSE). Built with [RNNoise](https://github.com/xiph/rnnoise) and the SpeexDSP resampler (BSD licenses) plus [miniaudio](https://miniaud.io) (public domain / MIT-0).

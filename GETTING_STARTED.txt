@@ -1,4 +1,4 @@
-MicFilter 0.7.1 — Native microphone noise suppression for Windows
+MicFilter 0.7.2 — Native microphone noise suppression for Windows
 
 INSTALL
 Double-click MicFilter-Setup.exe and accept the Windows administrator prompt.
@@ -35,7 +35,14 @@ Restarting Windows preserves the last enabled/disabled setting.
 COMPATIBILITY
 Windows x64 (Intel/AMD), any microphone brand, 1–8 channels, 8–192 kHz.
 The device and app must support Windows shared capture and the effects route.
-Other manufacturer effects may conflict; setup preserves them and reports it.
+Some USB and class-driver microphones (especially on Windows 10) do not receive
+an audio effects store (FxProperties) from their driver, and other microphones
+already use manufacturer audio effects. Setup preserves those configurations and
+offers Virtual Microphone mode instead: MicFilter routes your cleaned voice into
+a user-installed Windows virtual audio cable driver without modifying any
+Windows audio registry keys or permissions. You can also start this mode directly
+with MicFilter-Setup.exe --virtual-mic, or run MicFilter-Setup.exe --diagnose
+for a privacy-safe read-only compatibility report.
 RAW or exclusive-mode applications can bypass system effects.
 This is a noise-suppression filter, not a host for additional VST plugins.
 
@@ -64,4 +71,4 @@ Filter missing after a driver or Windows update: the update can reset the
 microphone effects. Run MicFilter-Setup.exe again; settings are kept.
 
 Source and downloads: https://github.com/dean6609/mic-filter
-GPL-3.0; RNNoise and SpeexDSP retain their included BSD license notices.
+GPL-3.0; RNNoise, SpeexDSP and miniaudio retain their included license notices.

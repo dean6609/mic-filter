@@ -95,6 +95,8 @@ try {
             $link=Join-Path $links 'Wavo Filter.lnk';if((Test-Path -LiteralPath $link) -and $shell.CreateShortcut($link).TargetPath -like ($legacyProgramDir+'\*')){Remove-Item -LiteralPath $link -Force}
         }
         foreach($name in @('MicFilter','WavoFilter')){Remove-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name $name -ErrorAction SilentlyContinue}
+        Remove-Item -LiteralPath 'HKCU:\Software\MicFilter\Bridge' -Recurse -Force -ErrorAction SilentlyContinue
+        if((Test-Path -LiteralPath 'HKCU:\Software\MicFilter') -and @(Get-ChildItem -LiteralPath 'HKCU:\Software\MicFilter' -ErrorAction SilentlyContinue).Count -eq 0 -and @((Get-Item -LiteralPath 'HKCU:\Software\MicFilter').GetValueNames()).Count -eq 0){Remove-Item -LiteralPath 'HKCU:\Software\MicFilter' -Force -ErrorAction SilentlyContinue}
         Remove-ItemProperty -LiteralPath $machineRunKeyPath -Name 'MicFilter' -ErrorAction SilentlyContinue
         $step='Delete files'
         $pending=0;$leftovers=@()
@@ -146,7 +148,7 @@ try {
         $step='Check files and effect chain'
         if(-not $SourceDir){throw 'A source folder is required.'}
         $sourceRoot=(Resolve-Path -LiteralPath $SourceDir).Path
-        foreach($name in @('MicFilter.exe','MicFilterAPO.dll','install.ps1','installer-registry.ps1','LICENSE','RNNOISE-LICENSE.txt','SPEEX-LICENSE.txt')){if(-not(Test-Path -LiteralPath (Join-Path $sourceRoot $name))){throw ('Missing '+$name)}}
+        foreach($name in @('MicFilter.exe','MicFilterAPO.dll','install.ps1','installer-registry.ps1','LICENSE','RNNOISE-LICENSE.txt','SPEEX-LICENSE.txt','MINIAUDIO-LICENSE.txt')){if(-not(Test-Path -LiteralPath (Join-Path $sourceRoot $name))){throw ('Missing '+$name)}}
         $previousValue=$effectsKey.GetValue($effectSlot)
         Assert-CompatibleEffectChain $effectsKey
         $useStream=Use-StreamEffect $effectsKey
@@ -165,7 +167,7 @@ try {
             $backup | Add-Member NoteProperty StreamValues $previousStream
         }
         $step='Copy application files'
-        foreach($name in @('MicFilter.exe','MicFilterAPO.dll','install.ps1','installer-registry.ps1','LICENSE','RNNOISE-LICENSE.txt','SPEEX-LICENSE.txt')){
+        foreach($name in @('MicFilter.exe','MicFilterAPO.dll','install.ps1','installer-registry.ps1','LICENSE','RNNOISE-LICENSE.txt','SPEEX-LICENSE.txt','MINIAUDIO-LICENSE.txt')){
             $sourceFile=Join-Path $sourceRoot $name;$destination=Join-Path $programDir $name
             if($sourceFile -ne $destination -and ((-not(Test-Path -LiteralPath $destination)) -or (Get-Sha256 $sourceFile) -ne (Get-Sha256 $destination))){Copy-Item -LiteralPath $sourceFile -Destination $destination -Force}
         }

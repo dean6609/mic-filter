@@ -7,28 +7,36 @@
 #include <shlobj.h>
 #include <knownfolders.h>
 #include <objbase.h>
+#include <algorithm>
 #include <vector>
 #include <iostream>
 #include <sstream>
 #include <filesystem>
 #include "audio_check.h"
 #include "apo_sdk.h"
+#include "endpoint_effects.h"
 #include "tray_menu.h"
+#include "win_bridge.h"
 
 namespace {
-constexpr UINT trayMessage=WM_APP+1,refreshMessage=WM_APP+2;
+constexpr UINT trayMessage=WM_APP+1,refreshMessage=WM_APP+2,uiRefreshMessage=WM_APP+3,quitForUpdateMessage=WM_APP+4;
 constexpr UINT idToggle=100,idInstall=101,idRemove=102,idExit=103,idInfo=104,idStartup=105;
 constexpr UINT idReference=110,idGentle=111,idNoGate=112,idWetFull=113,idWetPartial=114;
 constexpr UINT idInstallerLog=115,idUninstall=116;
 constexpr UINT idVoice=120; // idVoice+preset, presets 0..3
-constexpr UINT idAddMicrophones=130,idDevice=1000;
+constexpr UINT idAddMicrophones=130,idBridgeToggle=131,idBridgeOnDemand=132,idBridgeHelp=133;
+constexpr UINT idDevice=1000,idBridgeInput=2000,idBridgeOutput=3000;
 struct Device{std::wstring id,name,guid;};
 std::vector<Device> devices;
 std::vector<std::wstring> menuGuids;
+std::vector<micfilter::BridgeDevice> menuBridgeInputs,menuBridgeOutputs;
 Device selected;
 micfilter::StateMapping mapping;
 micfilter::StateMapping endpointTelemetry;
 micfilter::OptionsMapping options;
+micfilter::BridgeConfig bridgeConfig;
+micfilter::WindowsBridge bridge;
+bool bridgeLoaded=false,preserveBridgeOnExit=false;
 HWND window=nullptr;
 NOTIFYICONDATAW tray{};
 HICON icons[3]{};
@@ -112,12 +120,8 @@ void enumerate(){
 }
 bool installed(const Device& device){
     if(device.guid.empty())return false;
-    auto path=L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\Capture\\"+device.guid+L"\\FxProperties";
-    for(const auto* slot:{L"{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},2",L"{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},5"}){
-        wchar_t value[128]{};DWORD bytes=sizeof(value);
-        if(RegGetValueW(HKEY_LOCAL_MACHINE,path.c_str(),slot,RRF_RT_REG_SZ|RRF_SUBKEY_WOW6464KEY,nullptr,value,&bytes)==ERROR_SUCCESS&&_wcsicmp(value,micfilter::kClsidText)==0)return true;
-    }
-    return false;
+    const auto path=L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\Capture\\"+device.guid+L"\\FxProperties";
+    return micfilter::inspectEndpointEffects(HKEY_LOCAL_MACHINE,path).installed;
 }
 bool installed(){return installed(selected);}
 bool componentizedEndpoint(){
@@ -143,13 +147,51 @@ HICON createIcon(COLORREF color){
     BYTE maskBits[128]{};HBITMAP mask=CreateBitmap(32,32,1,1,maskBits);ICONINFO info{TRUE,0,0,mask,bitmap};HICON icon=CreateIconIndirect(&info);
     DeleteObject(mask);DeleteObject(bitmap);DeleteDC(dc);ReleaseDC(nullptr,screen);return icon;
 }
+void syncBridgeControls(){
+    auto* state=mapping.get();
+    auto* option=options.get();
+    const bool filterOn=!state||micfilter::read(state->enabled)!=0;
+    const LONG rawVoice=option?micfilter::read(option->voicePreset):0;
+    const LONG rawSilence=state?micfilter::read(state->thresholdPermille):0;
+    const LONG rawWet=state?micfilter::read(state->wetPermille):1000;
+    const unsigned voice=rawVoice>=0&&rawVoice<4?static_cast<unsigned>(rawVoice):0U;
+    const unsigned silence=static_cast<unsigned>(std::clamp<LONG>(rawSilence,0,1000));
+    const unsigned wet=static_cast<unsigned>(std::clamp<LONG>(rawWet,0,1000));
+    bridge.setProcessingControls(filterOn,voice,silence,wet);
+}
+void showVirtualCableHelp(){
+    MessageBoxW(window,
+        L"Virtual Microphone mode sends your cleaned voice into a virtual audio cable, which you select as your microphone in calls or recordings.\n\n"
+        L"If you do not have a virtual audio cable installed yet:\n"
+        L"1. Install a Windows virtual audio cable driver.\n"
+        L"2. Right-click MicFilter -> Virtual microphone -> Virtual output device and pick the virtual cable's playback input.\n"
+        L"3. Pick your physical microphone under Microphone input and turn on Use virtual microphone.\n"
+        L"4. Inside your call or recording apps, choose the virtual cable's recording microphone.\n\n"
+        L"MicFilter never modifies Windows audio registry permissions or installs kernel drivers.",
+        L"MicFilter - Virtual microphone",MB_OK|MB_ICONINFORMATION);
+}
 void update(){
     if(!mapping.get())mapping.open();
+    if(!options.get())options.open();
     auto* state=mapping.get();int icon=2;
+    syncBridgeControls();
+    const auto bridgeState=bridge.status();
+    const bool apoInstalled=installed();
     if(activityProcess)status=L"Checking your microphone...";
     else if(installerProcess)status=L"Updating your microphone...";
-    else if(selected.id.empty())status=L"Connect your microphone";
-    else if(!installed()){status=L"Add a microphone to start";icon=1;}
+    else if(bridgeConfig.enabled){
+        const bool filterOn=!state||micfilter::read(state->enabled)!=0;
+        const std::wstring target=bridgeState.virtualMicAppName.empty()?L"":L" -> "+bridgeState.virtualMicAppName;
+        if(!bridgeState.error.empty()){status=L"Virtual mic: "+bridgeState.error;icon=2;}
+        else if(!bridgeState.configured){status=L"Virtual mic: pick input and output";icon=2;}
+        else if(!filterOn){status=L"Virtual mic: Noise reduction Off";icon=1;}
+        else if(bridgeState.waitingForApp){status=L"Virtual mic ready"+target;icon=0;}
+        else if(bridgeState.running&&!bridgeState.healthy){status=L"Virtual mic: engine error";icon=2;}
+        else if(bridgeState.running){status=L"Virtual mic active"+target;icon=0;}
+        else{status=L"Virtual mic: Starting...";icon=2;}
+    }
+    else if(devices.empty())status=L"Connect your microphone";
+    else if(!apoInstalled){status=L"Add a microphone or enable Virtual microphone";icon=1;}
     else if(!state)status=L"Run setup to finish";
     else if(!micfilter::read(state->enabled)){status=L"Noise reduction: Off";icon=1;}
     else if(micfilter::recentAudio(endpointTelemetry.get())){
@@ -158,7 +200,22 @@ void update(){
     }else status=L"Turned on - check microphone activity";
     tray.hIcon=icons[icon];auto tip=L"MicFilter - "+status;wcsncpy_s(tray.szTip,tip.c_str(),_TRUNCATE);Shell_NotifyIconW(NIM_MODIFY,&tray);
 }
-void toggle(){if(!installed()||!mapping.get()){MessageBoxW(window,L"Run MicFilter-Setup.exe to install the effect on a microphone first.",L"MicFilter",MB_OK|MB_ICONINFORMATION);return;}auto* p=mapping.get();InterlockedExchange(&p->enabled,!micfilter::read(p->enabled));update();}
+void toggle(){
+    // Left-click always toggles noise reduction (bit-exact bypass) without cutting off virtual mic audio.
+    if((installed()||bridgeConfig.enabled)&&mapping.get()){
+        auto* p=mapping.get();
+        InterlockedExchange(&p->enabled,!micfilter::read(p->enabled));
+        update();return;
+    }
+    if(!bridgeConfig.inputId.empty()&&!bridgeConfig.outputId.empty()){
+        bridgeConfig.enabled=true;
+        if(auto* p=mapping.get())InterlockedExchange(&p->enabled,1);
+        micfilter::saveBridgeConfig(bridgeConfig);
+        bridge.configure(bridgeConfig);
+        update();return;
+    }
+    MessageBoxW(window,L"Run MicFilter-Setup.exe to attach the Windows audio effect, or right-click this icon -> Virtual microphone to choose a microphone and virtual audio cable.",L"MicFilter",MB_OK|MB_ICONINFORMATION);
+}
 void installer(bool remove){
     if(installerProcess)return;
     if(selected.guid.empty()){MessageBoxW(window,L"Connect the selected microphone to install or remove its effect.",L"MicFilter",MB_OK);return;}
@@ -212,6 +269,8 @@ bool uninstall(HWND owner){
         return false;
     }
     // Per-user data. The elevated script runs as the approving administrator, who may be another account.
+    micfilter::deleteBridgeConfig();
+    bridgeConfig={};bridgeLoaded=false;
     RegDeleteKeyValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",L"MicFilter");
     RegDeleteKeyValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",L"WavoFilter");
     const auto logs=logDirectory();
@@ -244,7 +303,13 @@ void details(){
     update();std::wstring text=L"Status: "+status+L"\nMicrophone: "+(selected.name.empty()?L"Microphone not detected":selected.name)+L"\nEngine: RNNoise model from Werman v1.21\n";
     text+=telemetryText(endpointTelemetry.get());
     text+=L"\nVoice and enable/disable controls apply to every installed microphone.\nActivity above belongs only to the microphone selected in the menu.\n";
-    if(!installed())text+=L"\nThe effect is not installed. Run MicFilter-Setup.exe to select a microphone.";
+    if(!installed()&&!bridgeConfig.enabled)text+=L"\nThe effect is not installed. Run MicFilter-Setup.exe to select a microphone, or enable Virtual microphone.";
+    else if(bridgeConfig.enabled){
+        const auto bs=bridge.status();
+        text+=L"\nVirtual microphone input: "+(bs.inputName.empty()?L"(none)":bs.inputName)+L"\nVirtual output device: "+(bs.outputName.empty()?L"(none)":bs.outputName);
+        if(!bs.virtualMicAppName.empty())text+=L"\nChoose in apps: "+bs.virtualMicAppName;
+        text+=L"\n";
+    }
     else text+=L"\nOne click: enable/disable. Right-click: options.\nThe filter keeps its setting after reboot and works without this icon.\nExit disables the filter; opening the app does not enable it.\nOpen an app that uses the microphone to check effect activity.";
     const auto log=latestInstallerLog();if(!log.empty())text+=L"\n\nLatest installation log:\n"+log;
     MessageBoxW(window,text.c_str(),L"MicFilter - diagnostics",MB_OK|MB_ICONINFORMATION);
@@ -286,18 +351,40 @@ void activityFinished(){
     else if(code!=0||!captured)message+=L"Windows could not open this microphone. Close other audio apps and check microphone permissions in Windows Settings.";
     else if(filtered)message+=L"Noise reduction is working on this microphone.";
     else if(observed)message+=L"Windows opened MicFilter, but noise reduction did not run. Check that it is turned on, then try again.";
-    else message+=L"Microphone audio works, but MicFilter noise reduction was not detected on this input.\n\nCheck Audio enhancements in this microphone's Windows sound settings. If they are already on, this driver may need a different processing route. You can use another microphone meanwhile.";
+    else{
+        const auto fxPath=L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\Capture\\"+activityDevice.guid+L"\\FxProperties";
+        const auto fx=micfilter::inspectEndpointEffects(HKEY_LOCAL_MACHINE,fxPath);
+        if(fx.effectsDisabled)message+=L"Microphone audio works, but Windows Audio Enhancements are turned off for this microphone.\n\nTurn on Audio Enhancements in this microphone's Windows Sound settings, then check again.";
+        else message+=L"Microphone audio works, but MicFilter noise reduction was not detected on this input.\n\nCheck Audio enhancements in this microphone's Windows sound settings. If they are already on, this driver may need Virtual microphone mode (right-click MicFilter -> Virtual microphone).";
+    }
     message+=L"\n\nThis check saves no recordings.";
     activityTelemetry.close();update();MessageBoxW(window,message.c_str(),L"MicFilter - Microphone activity",MB_OK|MB_ICONINFORMATION);
 }
 void menu(){
     update();auto* state=mapping.get();if(!options.get())options.open();auto* option=options.get();
-    micfilter::TrayMenuSettings settings{status,installed()&&state,option!=nullptr,installerProcess||activityProcess,
-        option?micfilter::read(option->voicePreset):0,state?micfilter::read(state->thresholdPermille):0,state?micfilter::read(state->wetPermille):1000,{}};
+    const bool controlsReady=(installed()||bridgeConfig.enabled)&&state!=nullptr;
+    micfilter::TrayMenuSettings settings{status,controlsReady,option!=nullptr,installerProcess||activityProcess,
+        option?micfilter::read(option->voicePreset):0,state?micfilter::read(state->thresholdPermille):0,state?micfilter::read(state->wetPermille):1000,{},
+        bridgeConfig.enabled,bridgeConfig.onDemand,false,{},{}};
     menuGuids.clear();
     for(const auto& device:devices)if(installed(device)){
         settings.inputs.push_back({device.name,idDevice+static_cast<UINT>(menuGuids.size()),_wcsicmp(device.guid.c_str(),selected.guid.c_str())==0});
         menuGuids.push_back(device.guid);
+    }
+    menuBridgeOutputs=micfilter::enumerateBridgeOutputs();
+    const micfilter::BridgeDevice* chosenOutput=nullptr;
+    for(size_t i=0;i<menuBridgeOutputs.size();++i){
+        const auto& out=menuBridgeOutputs[i];
+        if(out.isVirtual)settings.bridgeHasVirtualOutput=true;
+        const bool isSelected=!bridgeConfig.outputId.empty()&&_wcsicmp(out.id.c_str(),bridgeConfig.outputId.c_str())==0;
+        if(isSelected)chosenOutput=&out;
+        settings.bridgeOutputs.push_back({out.name+(out.isVirtual?L" (virtual)":L""),idBridgeOutput+static_cast<UINT>(i),isSelected});
+    }
+    menuBridgeInputs=micfilter::enumerateBridgeInputs(chosenOutput);
+    for(size_t i=0;i<menuBridgeInputs.size();++i){
+        const auto& in=menuBridgeInputs[i];
+        const bool isSelected=!bridgeConfig.inputId.empty()&&_wcsicmp(in.id.c_str(),bridgeConfig.inputId.c_str())==0;
+        settings.bridgeInputs.push_back({in.name,idBridgeInput+static_cast<UINT>(i),isSelected});
     }
     HMENU m=micfilter::createTrayMenu(settings);
     POINT point{};GetCursorPos(&point);SetForegroundWindow(window);const auto command=TrackPopupMenu(m,TPM_RETURNCMD|TPM_RIGHTBUTTON,point.x,point.y,0,window,nullptr);DestroyMenu(m);
@@ -309,19 +396,21 @@ public:
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid,void** p) override{if(!p)return E_POINTER;*p=nullptr;if(iid!=__uuidof(IUnknown)&&iid!=__uuidof(IMMNotificationClient))return E_NOINTERFACE;*p=this;AddRef();return S_OK;}
     ULONG STDMETHODCALLTYPE AddRef() override{return InterlockedIncrement(&refs_);}
     ULONG STDMETHODCALLTYPE Release() override{auto n=InterlockedDecrement(&refs_);if(!n)delete this;return n;}
-    HRESULT changed(){PostMessageW(window,refreshMessage,0,0);return S_OK;}
-    HRESULT STDMETHODCALLTYPE OnDeviceStateChanged(LPCWSTR,DWORD)override{return changed();}
-    HRESULT STDMETHODCALLTYPE OnDeviceAdded(LPCWSTR)override{return changed();}
-    HRESULT STDMETHODCALLTYPE OnDeviceRemoved(LPCWSTR)override{return changed();}
-    HRESULT STDMETHODCALLTYPE OnDefaultDeviceChanged(EDataFlow,ERole,LPCWSTR)override{return changed();}
-    HRESULT STDMETHODCALLTYPE OnPropertyValueChanged(LPCWSTR,const PROPERTYKEY)override{return changed();}
+    HRESULT changed(UINT message){PostMessageW(window,message,0,0);return S_OK;}
+    HRESULT STDMETHODCALLTYPE OnDeviceStateChanged(LPCWSTR,DWORD)override{return changed(refreshMessage);}
+    HRESULT STDMETHODCALLTYPE OnDeviceAdded(LPCWSTR)override{return changed(refreshMessage);}
+    HRESULT STDMETHODCALLTYPE OnDeviceRemoved(LPCWSTR)override{return changed(refreshMessage);}
+    HRESULT STDMETHODCALLTYPE OnDefaultDeviceChanged(EDataFlow,ERole,LPCWSTR)override{return changed(uiRefreshMessage);}
+    HRESULT STDMETHODCALLTYPE OnPropertyValueChanged(LPCWSTR,const PROPERTYKEY)override{return changed(uiRefreshMessage);}
 };
 LRESULT CALLBACK procedure(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     if(msg==taskbarCreated){Shell_NotifyIconW(NIM_ADD,&tray);Shell_NotifyIconW(NIM_SETVERSION,&tray);update();return 0;}
     switch(msg){
     case trayMessage:{const auto event=LOWORD(lp);if(event==NIN_SELECT||event==NIN_KEYSELECT)toggle();else if(event==WM_CONTEXTMENU)menu();return 0;}
     case WM_TIMER:installerFinished();activityFinished();update();return 0;
-    case refreshMessage:enumerate();update();return 0;
+    case refreshMessage:enumerate();bridge.notifyDevicesChanged();update();return 0;
+    case uiRefreshMessage:enumerate();update();return 0;
+    case quitForUpdateMessage:preserveBridgeOnExit=true;DestroyWindow(hwnd);return 0;
     case micfilter::kControlMessage:update();return 0;
     case WM_COMMAND:{auto* p=mapping.get();
         if(LOWORD(wp)>=idDevice&&static_cast<size_t>(LOWORD(wp)-idDevice)<menuGuids.size()){
@@ -335,6 +424,24 @@ LRESULT CALLBACK procedure(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             }
             update();return 0;
         }
+        if(LOWORD(wp)>=idBridgeInput&&static_cast<size_t>(LOWORD(wp)-idBridgeInput)<menuBridgeInputs.size()){
+            const auto& chosen=menuBridgeInputs[LOWORD(wp)-idBridgeInput];
+            bridgeConfig.inputId=chosen.id;bridgeConfig.inputName=chosen.name;
+            micfilter::saveBridgeConfig(bridgeConfig);bridge.configure(bridgeConfig);
+            for(const auto& device:devices){
+                if(_wcsicmp(device.id.c_str(),chosen.id.c_str())==0&&installed(device)){
+                    MessageBoxW(hwnd,L"This microphone already uses the MicFilter Windows audio effect. Using Virtual microphone on the same input processes noise reduction twice. You only need one mode per microphone.",L"MicFilter - Virtual microphone",MB_OK|MB_ICONINFORMATION);
+                    break;
+                }
+            }
+            update();return 0;
+        }
+        if(LOWORD(wp)>=idBridgeOutput&&static_cast<size_t>(LOWORD(wp)-idBridgeOutput)<menuBridgeOutputs.size()){
+            const auto& chosen=menuBridgeOutputs[LOWORD(wp)-idBridgeOutput];
+            bridgeConfig.outputId=chosen.id;bridgeConfig.outputName=chosen.name;
+            micfilter::saveBridgeConfig(bridgeConfig);bridge.configure(bridgeConfig);
+            update();return 0;
+        }
         switch(LOWORD(wp)){
         case idToggle:toggle();break;case idInfo:details();break;case idInstallerLog:openInstallerLog();break;case idInstall:installer(false);break;case idRemove:installer(true);break;
         case idUninstall:if(!installerProcess&&uninstall(hwnd))DestroyWindow(hwnd);break;
@@ -342,10 +449,28 @@ LRESULT CALLBACK procedure(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         case idGentle:if(p)InterlockedExchange(&p->thresholdPermille,600);break;case idNoGate:if(p)InterlockedExchange(&p->thresholdPermille,0);break;
         case idWetFull:if(p)InterlockedExchange(&p->wetPermille,1000);break;case idWetPartial:if(p)InterlockedExchange(&p->wetPermille,850);break;
         case idVoice+0:case idVoice+1:case idVoice+2:case idVoice+3:if(auto* o=options.get())InterlockedExchange(&o->voicePreset,static_cast<LONG>(LOWORD(wp)-idVoice));break;
+        case idBridgeToggle:{
+            if(!bridgeConfig.enabled&&(bridgeConfig.inputId.empty()||bridgeConfig.outputId.empty())){
+                showVirtualCableHelp();break;
+            }
+            bridgeConfig.enabled=!bridgeConfig.enabled;
+            if(bridgeConfig.enabled&&p&&!installed())InterlockedExchange(&p->enabled,1);
+            micfilter::saveBridgeConfig(bridgeConfig);bridge.configure(bridgeConfig);
+            break;
+        }
+        case idBridgeOnDemand:
+            bridgeConfig.onDemand=!bridgeConfig.onDemand;
+            micfilter::saveBridgeConfig(bridgeConfig);bridge.configure(bridgeConfig);
+            break;
+        case idBridgeHelp:showVirtualCableHelp();break;
         case idAddMicrophones:MessageBoxW(hwnd,L"Run your downloaded MicFilter-Setup.exe again.\n\nType microphone numbers to check or uncheck them, then press Enter to continue. Already installed inputs update safely; your saved controls and other microphones are kept.",L"Add microphones",MB_OK|MB_ICONINFORMATION);break;
         case idExit:DestroyWindow(hwnd);break;}update();return 0;}
     case WM_CLOSE:if(installerProcess||activityProcess)return 0;DestroyWindow(hwnd);return 0;
-    case WM_DESTROY:if(auto* p=mapping.get())InterlockedExchange(&p->enabled,0);Shell_NotifyIconW(NIM_DELETE,&tray);PostQuitMessage(0);return 0;
+    case WM_DESTROY:
+        if(!preserveBridgeOnExit&&bridgeLoaded&&bridgeConfig.enabled){bridgeConfig.enabled=false;micfilter::saveBridgeConfig(bridgeConfig);}
+        bridge.shutdown();
+        if(!preserveBridgeOnExit)if(auto* p=mapping.get())InterlockedExchange(&p->enabled,0);
+        Shell_NotifyIconW(NIM_DELETE,&tray);PostQuitMessage(0);return 0;
     }return DefWindowProcW(hwnd,msg,wp,lp);
 }
 bool controllerSelfTest(){
@@ -385,7 +510,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR,int){
     CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
     int argc=0;auto** argv=CommandLineToArgvW(GetCommandLineW(),&argc);
     if(argc==2&&std::wstring(argv[1])==L"--self-test-menu"){
-        const bool passed=micfilter::trayMenuSelfTest()&&controllerSelfTest();printUtf8(passed?L"PASS tray: compact menu, saved on/off state on reopening, exit disables; private controls.\n":L"FAIL tray/controller.\n");
+        const bool passed=micfilter::trayMenuSelfTest()&&controllerSelfTest()&&micfilter::winBridgeSelfTest();printUtf8(passed?L"PASS tray: compact menu, saved on/off state on reopening, exit disables, virtual microphone config; private controls.\n":L"FAIL tray/controller.\n");
         LocalFree(argv);CoUninitialize();return passed?0:1;
     }
     enumerate();
@@ -409,7 +534,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR,int){
             if(selected.id.empty()){printUtf8(L"Selected microphone not detected.\n");result=2;}
             else {std::wstring report;result=FAILED(checkAudio(selected.id,report,command==L"--probe-audio"))?1:0;printUtf8(report);}
         }else if(command==L"--quit"){
-            if(auto existing=existingTray())PostMessageW(existing,WM_CLOSE,0,0);
+            if(auto existing=existingTray())PostMessageW(existing,quitForUpdateMessage,0,0);
         }else if(command==L"--uninstall"){
             // Used by Settings > Apps. A running tray handles it so it can close itself first.
             if(auto existing=existingTray())PostMessageW(existing,WM_COMMAND,idUninstall,0);
@@ -431,6 +556,8 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR,int){
     WNDCLASSW cls{};cls.hInstance=instance;cls.lpfnWndProc=procedure;cls.lpszClassName=micfilter::kWindowClass;RegisterClassW(&cls);
     window=CreateWindowExW(0,micfilter::kWindowClass,L"MicFilter",0,0,0,0,0,nullptr,nullptr,instance,nullptr);
     if(!window){for(auto& icon:icons){if(icon){DestroyIcon(icon);icon=nullptr;}}CloseHandle(singleton);CoUninitialize();return 1;}
+    bridgeConfig=micfilter::loadBridgeConfig();bridgeLoaded=true;
+    if(bridgeConfig.enabled)bridge.configure(bridgeConfig);
     taskbarCreated=RegisterWindowMessageW(L"TaskbarCreated");tray.cbSize=sizeof(tray);tray.hWnd=window;tray.uID=1;tray.uFlags=NIF_ICON|NIF_MESSAGE|NIF_TIP|NIF_SHOWTIP;
     tray.uCallbackMessage=trayMessage;tray.hIcon=icons[2];tray.uVersion=NOTIFYICON_VERSION_4;
     Shell_NotifyIconW(NIM_ADD,&tray);Shell_NotifyIconW(NIM_SETVERSION,&tray);SetTimer(window,1,1000,nullptr);update();
