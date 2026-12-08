@@ -22,10 +22,20 @@ function Test-ConsoleFlow([string]$Answers,[string]$Expected,[string]$Mode='--te
     if($Mode -ne '--test-console' -and $text -match 'Your choice:'){throw 'Single-input setup unexpectedly asked for a selection.'}
 }
 Test-ConsoleFlow '' 'TEST console selection=1 voice=default' '--test-console-single'
-Test-ConsoleFlow '' 'These microphones use other audio effects.' '--test-console-blocked' 1
+Test-ConsoleFlow "N`n" 'These microphones use other audio effects.' '--test-console-blocked' 1
+Test-ConsoleFlow "N`n" 'driver does not register capture audio effects' '--test-console-missing' 1
+Test-ConsoleFlow "Y`n" 'TEST console mode=virtual-mic' '--test-console-missing' 0
 Test-ConsoleFlow "1`n2`n`n" 'TEST console selection=1,2 voice=default'
 Test-ConsoleFlow "A`n1`n`n" 'TEST console selection=2 voice=default'
 Test-ConsoleFlow "1`n2,3`n`n" 'TEST console selection=1 voice=default'
+Test-ConsoleFlow "V`n" 'TEST console mode=virtual-mic'
+$diagStart=[Diagnostics.ProcessStartInfo]::new();$diagStart.FileName=$setup;$diagStart.Arguments='--diagnose --no-pause'
+$diagStart.UseShellExecute=$false;$diagStart.CreateNoWindow=$true;$diagStart.RedirectStandardOutput=$true;$diagStart.RedirectStandardError=$true
+$diagStart.StandardOutputEncoding=[Text.Encoding]::Unicode;$diagStart.StandardErrorEncoding=[Text.Encoding]::Unicode
+$diagProc=[Diagnostics.Process]::Start($diagStart);$diagOut=$diagProc.StandardOutput.ReadToEndAsync();$diagErr=$diagProc.StandardError.ReadToEndAsync()
+if(-not $diagProc.WaitForExit(15000)){$diagProc.Kill();$diagProc.Dispose();throw 'Diagnostic command timed out.'}
+$diagCode=$diagProc.ExitCode;$diagProc.Dispose();$diagText=$diagOut.Result+$diagErr.Result
+if($diagCode -ne 0 -or $diagText -notmatch 'Read-only Windows Audio Diagnostics' -or $diagText -match '\{[0-9A-Fa-f-]{36}\}'){throw ('Diagnose output failed verification: '+$diagText)}
 $trayTest=Start-Process -FilePath (Join-Path $DistributionDirectory 'MicFilter.exe') -ArgumentList '--self-test-menu' -WindowStyle Hidden -PassThru
 $null=$trayTest.Handle
 if(-not $trayTest.WaitForExit(10000)){$trayTest.Kill();throw 'The tray menu test timed out.'}

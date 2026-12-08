@@ -78,6 +78,7 @@ class Engine {
         config.sampleRate=kRate;config.periodSizeInFrames=kPeriod;config.pUserData=this;
         config.dataCallback=type==ma_device_type_capture?onCapture:onPlayback;
         config.notificationCallback=onNotification;
+        config.wasapi.noAutoStreamRouting=MA_TRUE;
         config.pulse.pStreamNameCapture="MicFilter microphone input";
         config.pulse.pStreamNamePlayback="MicFilter filtered voice";
         return config;
@@ -97,6 +98,11 @@ public:
     ~Engine(){stop();}
     Engine(const Engine&)=delete;
     Engine& operator=(const Engine&)=delete;
+    bool devicesRunning() const {
+        return captureOpen_&&playbackOpen_&&
+            ma_device_get_state(&capture_)==ma_device_state_started&&
+            ma_device_get_state(&playback_)==ma_device_state_started;
+    }
     bool start(ma_context& context,const ma_device_id& microphone,const ma_device_id& output,std::string& error){
         stop();stopping_=false;lost=false;healthy=true;primed_=false;capturedFrames=0;inputPeak=0;outputPeak=0;
         if(!processor_.initialize(1,kRate)){error="The noise reduction engine could not start.";return false;}

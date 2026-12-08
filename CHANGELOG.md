@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.2 — 2026-12-08
+
+- **Windows Virtual Microphone mode (fallback for microphones without `FxProperties` or with conflicting manufacturer APOs).** Some generic USB class-driver microphones (such as `wdma_usb.inf` on Windows 10) never receive a capture `FxProperties` store from Windows, and other inputs already carry OEM effects. Setup now offers Virtual Microphone mode (`MicFilter-Setup.exe --virtual-mic` or pressing `V` in setup when any input is unavailable), and the Windows tray includes a **Virtual microphone** submenu that runs the same real-time-safe RNNoise + voice engine via WASAPI into a user-installed Windows virtual audio cable driver with feedback-loop protection and on-demand session gating (`IAudioSessionManager2`)—without touching `MMDevices` registry keys or Windows permissions. Needs physical Windows capture and listening validation before release.
+- **Privacy-safe read-only Windows diagnostics (`MicFilter-Setup.exe --diagnose`).** Inspects OS version, active capture inputs, driver enumerator/INF metadata, `FxProperties` presence, `PKEY_AudioEndpoint_Disable_SysFx`, and categorized effect slots without elevation and without printing device GUIDs, container IDs, serial numbers, or third-party CLSIDs.
+- **Windows APO installer fixes:** `Use-StreamEffect` now checks `CompositeFX` multi-string slots (13–15) so endpoints carrying Microsoft's discovery proxy in composite slot 15 install into modern SFX instead of an ignored legacy slot; setup and tray activity checks now detect disabled Windows Audio Enhancements (`Disable_SysFx = 1`); interactive setup no longer misreports missing-`FxProperties` inputs as conflicting effects or advises futile reconnect/restart loops; and `CompositeFX` slot 13 recognition updates `installed` status consistently.
+
 ## 0.7.1 — 2026-12-06
 
 - Handle microphones whose Windows Audio `FxProperties` key is missing instead of failing with a registry access-denied error. Both `MicFilter-Setup.exe` and the PowerShell preflight now detect the missing key before making any changes, explain the options clearly, and never attempt to create a Windows-managed key or change registry permissions.

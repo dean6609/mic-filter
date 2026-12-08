@@ -39,7 +39,17 @@ try{
     $composite15='{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},15'
     $key.SetValue($composite15,[string[]]@('{889C03C8-ABAD-4004-BF0A-BC7BB825E166}'),[Microsoft.Win32.RegistryValueKind]::MultiString)
     Assert-CompatibleEffectChain $key
+    if(-not(Use-StreamEffect $key)){throw 'CompositeFX slot 15 discovery proxy did not select modern SFX mode.'}
     $key.DeleteValue($composite15,$false)
+    if(Test-EndpointEffectsDisabled $key){throw 'Absent Disable_SysFx was treated as disabled.'}
+    $disableSlot='{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},5'
+    $key.SetValue($disableSlot,0,[Microsoft.Win32.RegistryValueKind]::DWord)
+    if(Test-EndpointEffectsDisabled $key){throw 'Disable_SysFx=0 was treated as disabled.'}
+    $key.SetValue($disableSlot,1,[Microsoft.Win32.RegistryValueKind]::DWord)
+    if(-not(Test-EndpointEffectsDisabled $key)){throw 'Disable_SysFx=1 was not detected.'}
+    $key.SetValue($disableSlot,'not-a-dword',[Microsoft.Win32.RegistryValueKind]::String)
+    if(Test-EndpointEffectsDisabled $key){throw 'Non-DWORD Disable_SysFx threw or returned true.'}
+    $key.DeleteValue($disableSlot,$false)
     foreach($compositeSlot in @(13,14,15)){
         $slotName='{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},'+$compositeSlot
         $values=if($compositeSlot -eq 15){[string[]]@('{889C03C8-ABAD-4004-BF0A-BC7BB825E166}','{00000000-0000-0000-0000-000000000099}')}else{[string[]]@('{00000000-0000-0000-0000-000000000099}')}
@@ -53,7 +63,7 @@ try{
     $missingParent.Dispose()
     $missingMessage=$null
     try{$null=Open-EndpointEffectsKey -SubKey $missingPath -Hive ([Microsoft.Win32.RegistryHive]::CurrentUser)}catch{$missingMessage=$_.Exception.Message}
-    if($missingMessage -notmatch 'FxProperties' -or $missingMessage -notmatch 'Reconnect the microphone or restart Windows' -or $missingMessage -notmatch 'Do not change registry permissions'){throw 'A missing FxProperties key did not produce safe, actionable recovery guidance.'}
+    if($missingMessage -notmatch 'FxProperties' -or $missingMessage -notmatch 'driver' -or $missingMessage -notmatch 'Virtual Microphone' -or $missingMessage -match 'Reconnect the microphone or restart Windows'){throw ('A missing FxProperties key did not produce accurate guidance: '+$missingMessage)}
     $unexpected=$base.OpenSubKey($missingPath)
     if($unexpected){$unexpected.Dispose();throw 'The installer created a missing FxProperties key.'}
 }finally{if($key){$key.Dispose()};$base.DeleteSubKeyTree($fixture,$false);$base.Dispose()}

@@ -1,4 +1,5 @@
 #include "dsp_tests.h"
+#include "bridge_logic.h"
 #include "dsp.h"
 #include "rate_processor.h"
 #include <algorithm>
@@ -170,4 +171,53 @@ void rateTests(){
     toggle.process(samples.data(),out.data(),4410,false,{true,0,20,1});toggle.process(samples.data(),out.data(),4410,false,{false,0,20,1});require(out==samples,"toggle did not restore original audio");
     toggle.process(samples.data(),out.data(),4410,false,{true,0,20,1});require(out==runRate(samples,1,44100,{4410},{true,0,20,1}),"toggle did not reset resamplers");
     std::cout<<"PASS rates: 8/16/22.05/44.1/48/96/192 kHz, 1/2/4/8 channels, no drift, callback invariance, voice fundamental, bypass, in-place, toggle\n";
+}
+void bridgeLogicTests(){
+    using namespace micfilter;
+    BridgeEndpointInfo speakers{"spk","Speakers (Realtek)","{11111111-1111-1111-1111-111111111111}","Realtek Audio","HDAUDIO","",true};
+    BridgeEndpointInfo usbMic{"mic","USB Streaming Microphone","{22222222-2222-2222-2222-222222222222}","USB Audio","USB","",false};
+    BridgeEndpointInfo cableIn{"c-in","Virtual Cable Input","{00000000-0000-0000-FFFF-FFFFFFFFFFFF}","Virtual Audio Cable","ROOT\\MEDIA","\\\\?\\root#media#0001",false};
+    BridgeEndpointInfo cableOut{"c-out","Virtual Cable Output","{00000000-0000-0000-FFFF-FFFFFFFFFFFF}","Virtual Audio Cable","ROOT\\MEDIA","\\\\?\\root#media#0001",false};
+    BridgeEndpointInfo laptopMic{"int-mic","Internal Microphone Array","{00000000-0000-0000-FFFF-FFFFFFFFFFFF}","High Definition Audio","HDAUDIO","\\\\?\\hdaudio#func_01",false};
+    BridgeEndpointInfo surroundHeadset{"sur-spk","Gaming Headset (Virtual Surround)","{44444444-4444-4444-4444-444444444444}","USB Gaming Headset","USB","",false};
+    BridgeEndpointInfo headsetSpk{"hs-spk","Headset Earphone","{33333333-3333-3333-3333-333333333333}","USB Headset","USB","",false};
+    BridgeEndpointInfo headsetMic{"hs-mic","Headset Microphone","{33333333-3333-3333-3333-333333333333}","USB Headset","USB","",false};
+
+    require(!looksLikeVirtualDevice(speakers)&&!looksLikeVirtualDevice(usbMic)&&!looksLikeVirtualDevice(laptopMic),"physical device misclassified as virtual");
+    require(!looksLikeVirtualDevice(surroundHeadset),"virtual surround headset misclassified as virtual cable");
+    require(looksLikeVirtualDevice(cableIn)&&looksLikeVirtualDevice(cableOut),"virtual cable not detected");
+    BridgeEndpointInfo topoVirtual{"t-in","Loop Device","","Generic Driver","SWD","\\\\?\\ROOT#MEDIA#0002",false};
+    require(looksLikeVirtualDevice(topoVirtual),"root#media topology target not detected as virtual");
+    const auto ranked=rankVirtualOutputs({speakers,surroundHeadset,cableIn,headsetSpk});
+    require(ranked.size()==4&&ranked[0]==2&&ranked[1]==0&&ranked[2]==1&&ranked[3]==3,"virtual outputs not prioritized first");
+
+    // Loopback prevention: same topology, same non-generic containerId, or same virtual interfaceName;
+    // unrelated devices sharing the all-zero or base-computer ({...FFFF-FFFFFFFFFFFF}) container MUST NOT match.
+    require(sharesAudioDevice(cableOut,cableIn),"virtual cable loopback pair not matched");
+    require(sharesAudioDevice(headsetMic,headsetSpk),"same-container headset pair not blocked");
+    require(sharesAudioDevice(usbMic,speakers,"\\\\?\\topo#1","\\\\?\\TOPO#1"),"topology target match ignored");
+    require(!sharesAudioDevice(usbMic,cableIn),"unrelated USB mic falsely blocked against virtual cable");
+    require(!sharesAudioDevice(laptopMic,cableIn),"built-in laptop mic falsely blocked by shared base-computer container GUID");
+    BridgeEndpointInfo nullContainerMic{"n-mic","Generic Mic","{00000000-0000-0000-0000-000000000000}","Generic USB","USB","",false};
+    BridgeEndpointInfo nullContainerSpk{"n-spk","Generic Speakers","{00000000-0000-0000-0000-000000000000}","Generic Out","USB","",false};
+    require(!sharesAudioDevice(nullContainerMic,nullContainerSpk),"null container GUID falsely matched unrelated devices");
+
+    // On-demand SessionGate: immediate start on active listener, 1500 ms release debounce on idle,
+    // cancelled if a new listener arrives during debounce, overridden by keepActive.
+    SessionGate gate;
+    require(!gate.update(0)&&!gate.capturing(),"idle gate started capturing");
+    gate.setActiveSessions(1,100);
+    require(gate.capturing(),"active listener did not start capture");
+    gate.setActiveSessions(0,500);
+    require(gate.capturing(),"debounce released immediately");
+    require(gate.update(1999),"debounce released before 1500 ms");
+    gate.setActiveSessions(1,1999);
+    gate.setActiveSessions(0,2000);
+    require(gate.update(3499),"debounce timer did not reset after brief re-activation");
+    require(!gate.update(3500)&&!gate.capturing(),"debounce did not release after 1500 ms");
+    gate.setKeepActive(true,4000);
+    require(gate.capturing(),"keepActive did not start capture");
+    gate.setKeepActive(false,4100);
+    require(gate.update(5599)&&!gate.update(5600),"keepActive release did not follow debounce");
+    std::cout<<"PASS bridge logic: brand-agnostic virtual output ranking, loopback prevention, base-computer/null container safety, on-demand session debounce\n";
 }

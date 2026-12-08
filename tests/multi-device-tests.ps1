@@ -37,7 +37,7 @@ function Slot([string]$Endpoint){
 }
 try{
     New-Item -ItemType Directory -Path $source,$program,$data,(Join-Path $privateRoot 'Links') -Force | Out-Null
-    foreach($name in @('MicFilter.exe','MicFilterAPO.dll','LICENSE','RNNOISE-LICENSE.txt','SPEEX-LICENSE.txt')){Copy-Item -LiteralPath (Join-Path $DistributionDirectory $name) -Destination $source}
+    foreach($name in @('MicFilter.exe','MicFilterAPO.dll','LICENSE','RNNOISE-LICENSE.txt','SPEEX-LICENSE.txt','MINIAUDIO-LICENSE.txt')){Copy-Item -LiteralPath (Join-Path $DistributionDirectory $name) -Destination $source}
     Copy-Item -LiteralPath (Join-Path $testRoot 'GETTING_STARTED.txt') -Destination $source
     # Run the production scripts against private HKCU keys and folders. The only replacements
     # are environment access, elevation, process enumeration and hardware/shortcut boundaries.
@@ -71,6 +71,7 @@ function New-FixtureShell {
     $install=$install.Replace('HKLM:\SOFTWARE\Classes\',$registry+'\Classes\')
     $install=$install.Replace('SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Capture\',$fixture+'\Capture\')
     $install=$install.Replace('HKCU:\Software\Microsoft\Windows\CurrentVersion\Run',$registry+'\Run')
+    $install=$install.Replace('HKCU:\Software\MicFilter',$registry+'\MicFilter')
     $install=$install.Replace("if(-not `$adminCheck.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){throw 'Windows requires running the installer as administrator.'}",'')
     $install=$install.Replace('New-Object -ComObject WScript.Shell','New-FixtureShell')
     $install=$install.Replace('$env:ProgramFiles',("'"+$program.Replace("'","''")+"'"))
@@ -190,7 +191,7 @@ try {
     $process.Dispose()
     Assert (Test-Path -LiteralPath $missingSummary) ('Missing FxProperties batch did not write its summary: '+$errorOutput.Result)
     $missingSummaryText=[IO.File]::ReadAllText($missingSummary)
-    Assert ($missingSummaryText -match 'FxProperties' -and $missingSummaryText -match 'Reconnect the microphone or restart Windows' -and $missingSummaryText -match 'Do not change registry permissions') ('Missing FxProperties summary lacked guidance: '+$missingSummaryText)
+    Assert ($missingSummaryText -match 'FxProperties' -and $missingSummaryText -match 'driver' -and $missingSummaryText -match 'Virtual Microphone' -and $missingSummaryText -notmatch 'Reconnect the microphone or restart Windows') ('Missing FxProperties summary lacked accurate guidance: '+$missingSummaryText)
     Assert (-not(Test-Path -LiteralPath ($registry+'\Capture\'+$fifth+'\FxProperties'))) 'Missing FxProperties batch created an FxProperties subkey.'
     Assert ((Slot $first) -eq $ownClsid -and (Slot $second) -eq $ownClsid -and [IO.File]::ReadAllText($backup) -eq $saved) 'Missing FxProperties batch changed another microphone or installation.json.'
     Run-Fixture Remove $first
@@ -212,7 +213,23 @@ try {
     foreach($endpoint in @($first,$second,$third)){Assert ((Get-Item -LiteralPath ($registry+'\Capture\'+$endpoint+'\FxProperties')).GetValue('unrelated') -eq 'kept') 'An unrelated property was changed.'}
     Assert ((Get-Item -LiteralPath ($registry+'\Capture\'+$first+'\FxProperties')).GetValue($discoverySlot) -eq $discoveryProxy) 'Uninstall removed the discovery proxy.'
     Assert ((Get-Item -LiteralPath ($registry+'\Capture\'+$second+'\FxProperties')).GetValue($associationSlot) -eq 'test-driver-association') 'Uninstall removed the driver association.'
-    Write-Host 'PASS multiple inputs: legacy migration, idempotent install, shared-file update/rollback, saved controls, conflict preservation, capture-failure batch rollback, individual removal, all-input uninstall; isolated HKCU and files.'
+    # Virtual Microphone mode installs runtime files and shortcuts without touching any endpoint or COM/APO registration.
+    New-Item -Path ($registry+'\MicFilter\Bridge') -Force | Out-Null
+    New-ItemProperty -LiteralPath ($registry+'\MicFilter\Bridge') -Name 'Enabled' -Value 1 -PropertyType DWord -Force | Out-Null
+    $virtualSummary=Join-Path $privateRoot 'virtual-mic-summary.txt'
+    $start.Arguments='-NoProfile -ExecutionPolicy Bypass -File "'+$source+'\setup-install.ps1" -VirtualMicOnly -SummaryPath "'+$virtualSummary+'"'
+    $process=[Diagnostics.Process]::Start($start);$output=$process.StandardOutput.ReadToEndAsync();$errorOutput=$process.StandardError.ReadToEndAsync()
+    if(-not $process.WaitForExit(15000)){$process.Kill();$process.WaitForExit();throw 'Virtual Microphone mode install timed out.'}
+    Assert ($process.ExitCode -eq 0) ('Virtual Microphone mode install failed: '+$output.Result+$errorOutput.Result)
+    $process.Dispose()
+    Assert (Test-Path -LiteralPath (Join-Path $program 'MicFilter\MicFilter.exe')) 'Virtual Microphone mode did not install MicFilter.exe.'
+    Assert (Test-Path -LiteralPath (Join-Path $program 'MicFilter\MINIAUDIO-LICENSE.txt')) 'Virtual Microphone mode did not install MINIAUDIO-LICENSE.txt.'
+    Assert (-not(Test-Path -LiteralPath $class)) 'Virtual Microphone mode unexpectedly registered an APO CLSID.'
+    Assert (-not(Slot $first) -and -not(Slot $second)) 'Virtual Microphone mode unexpectedly modified a microphone endpoint.'
+    Run-Fixture Uninstall ''
+    Assert (-not(Test-Path -LiteralPath (Join-Path $program 'MicFilter'))) 'Uninstall did not clean up Virtual Microphone mode files.'
+    Assert (-not(Test-Path -LiteralPath ($registry+'\MicFilter'))) 'Uninstall left per-user Bridge registry settings behind.'
+    Write-Host 'PASS multiple inputs: legacy migration, idempotent install, shared-file update/rollback, saved controls, conflict preservation, capture-failure batch rollback, individual removal, Virtual Microphone mode, all-input uninstall; isolated HKCU and files.'
 }finally{
     foreach($stream in $runtimeFiles){$stream.Dispose()}
     if(Test-Path -LiteralPath $registry){Remove-Item -LiteralPath $registry -Recurse -Force}

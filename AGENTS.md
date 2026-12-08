@@ -4,11 +4,14 @@
 
 MicFilter is a small native Windows app that removes background noise from
 microphones. It installs a Windows audio effect (APO) running RNNoise on the
-microphones the user picks, so apps receive cleaner audio. A tray icon controls
-it, and a single-file installer sets it up. On Linux and macOS the same engine
-runs in a terminal app that feeds a virtual microphone while its window is open.
-It is generic: it works with any microphone brand and must not favor or detect
-specific brands.
+microphones the user picks, so apps receive cleaner audio, and also offers a
+Windows Virtual Microphone mode (reusing the shared real-time engine with a
+user-installed virtual audio cable) for microphones whose driver does not
+register Windows capture effects or already uses another effect. A tray icon
+controls it, and a single-file installer sets it up. On Linux and macOS the
+same engine runs in a terminal app that feeds a virtual microphone while its
+window is open. It is generic: it works with any microphone brand and must not
+favor or detect specific brands.
 
 ## Intentions
 
