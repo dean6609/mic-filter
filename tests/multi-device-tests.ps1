@@ -68,10 +68,11 @@ function New-FixtureShell {
     $helper=$helper.Replace('$env:ProgramFiles',("'"+$program.Replace("'","''")+"'"))
     [IO.File]::WriteAllText((Join-Path $source 'installer-registry.ps1'),$helper,$utf8)
     $install=Get-Content -LiteralPath (Join-Path $testRoot 'install.ps1') -Raw -Encoding UTF8
+    # Replace HKCU:\Software\MicFilter first before substituting $registry (which shares the HKCU:\Software\MicFilter prefix).
+    $install=$install.Replace('HKCU:\Software\MicFilter',$registry+'\MicFilter')
     $install=$install.Replace('HKLM:\SOFTWARE\Classes\',$registry+'\Classes\')
     $install=$install.Replace('SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Capture\',$fixture+'\Capture\')
     $install=$install.Replace('HKCU:\Software\Microsoft\Windows\CurrentVersion\Run',$registry+'\Run')
-    $install=$install.Replace('HKCU:\Software\MicFilter',$registry+'\MicFilter')
     $install=$install.Replace("if(-not `$adminCheck.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){throw 'Windows requires running the installer as administrator.'}",'')
     $install=$install.Replace('New-Object -ComObject WScript.Shell','New-FixtureShell')
     $install=$install.Replace('$env:ProgramFiles',("'"+$program.Replace("'","''")+"'"))
